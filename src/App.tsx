@@ -1,0 +1,514 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  Controls,
+  ReactFlow,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  type Connection,
+  type Edge,
+  type Node,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award } from 'lucide-react';
+
+import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
+import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
+import DiagnosticPanel from './ui/DiagnosticPanel';
+import ConfigPanel from './ui/ConfigPanel';
+import CliExportModal from './ui/CliExportModal';
+import AiLabModal from './ui/AiLabModal';
+import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
+
+import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenarios/presets';
+import { simulatePing } from './engine/simulator';
+import { applyFix } from './engine/fixApplier';
+import type { Device, DeviceType, PingResult, Topology, TraceStep } from './engine/types';
+
+const nodeTypes = { device: DeviceNode };
+const edgeTypes = { packet: PacketEdge };
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type FlowNode = Node<DeviceNodeData, any>;
+
+const DEVICE_ADD_BUTTONS: Array<{ type: DeviceType; label: string; icon: typeof Monitor }> = [
+  { type: 'pc', label: 'PC', icon: Monitor },
+  { type: 'switch', label: 'Switch', icon: Network },
+  { type: 'router', label: 'Router', icon: Router },
+  { type: 'server', label: 'Server', icon: Server },
+];
+
+let deviceSeq = 100;
+
+function makeDevice(type: DeviceType, topY = 100): Device {
+  deviceSeq += 1;
+  const id = `${type}-${deviceSeq}`;
+  const labelMap: Record<DeviceType, string> = { pc: 'PC', switch: 'SW', router: 'R', server: 'SRV' };
+  return {
+    id,
+    name: `${labelMap[type]}${deviceSeq}`,
+    type,
+    // 避开现有连线中心区：取当前最大 y + 130，向下方空白区偏移
+    position: { x: 100 + Math.random() * 200, y: topY + 130 },
+    interfaces: [{ name: 'G0/0/1', mode: type === 'switch' ? 'access' : 'routed' }],
+  };
+}
+
+export default function App() {
+  const [topology, setTopology] = useState<Topology>(DEFAULT_PRESET.topology);
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [result, setResult] = useState<PingResult | null>(null);
+  const [playingIndex, setPlayingIndex] = useState(-1);
+  const [anim, setAnim] = useState<AnimationState>(IDLE_ANIMATION);
+  const [applying, setApplying] = useState(false);
+  const [rightTab, setRightTab] = useState<'diag' | 'config'>('diag');
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [showCli, setShowCli] = useState(false);
+  const [showAiLab, setShowAiLab] = useState(false);
+  // 结论是否已揭晓：动画播放完毕前为 false，避免提前剧透
+  const [conclusionRevealed, setConclusionRevealed] = useState(false);
+  // 当前诊断的源目（自由选点 Ping）
+  const [srcDeviceId, setSrcDeviceId] = useState<string>(DEFAULT_PRESET.srcDeviceId);
+  const [dstIp, setDstIp] = useState<string>(DEFAULT_PRESET.dstIp);
+  // 当前选中场景
+  const [activeScenarioId, setActiveScenarioId] = useState<string>(DEFAULT_PRESET.id);
+  // 通关徽章
+  const [cleared, setCleared] = useState<Set<string>>(new Set());
+  const timersRef = useRef<number[]>([]);
+  // 供定时器回调读取最新场景 id
+  const activeScenarioIdRef = useRef<string>(activeScenarioId);
+  activeScenarioIdRef.current = activeScenarioId;
+
+  // 初始化画布
+  useEffect(() => {
+    const canvas = topologyToCanvas(topology);
+    setNodes(canvas.nodes);
+    setEdges(canvas.edges);
+  }, [topology, setNodes, setEdges]);
+
+  // 同步设备状态到节点 data
+  useEffect(() => {
+    setNodes((nds) =>
+      nds.map((node) => {
+        const device = topology.devices.find((d) => d.id === node.id);
+        if (!device) return node;
+        const status = anim.deviceStatus[device.id] ?? 'idle';
+        return {
+          ...node,
+          data: { ...node.data, device, status, bubble: anim.bubbles[device.id] },
+        };
+      }),
+    );
+  }, [topology, anim, setNodes]);
+
+  // 同步包点状态到边 data
+  useEffect(() => {
+    setEdges((eds) =>
+      eds.map((edge) => {
+        const packet = anim.packets[edge.id];
+        const base = (edge.data ?? {}) as PacketEdgeData;
+        return {
+          ...edge,
+          data: {
+            ...base,
+            packetDir: packet?.dir,
+            packetLabel: packet?.label,
+            stroke: packet ? (packet.dir === 'forward' ? '#2563EB' : '#10B981') : '#94A3B8',
+            strokeWidth: packet ? 2.5 : 1.5,
+          },
+        };
+      }),
+    );
+  }, [anim, setEdges]);
+
+  const clearTimers = () => {
+    timersRef.current.forEach((t) => window.clearTimeout(t));
+    timersRef.current = [];
+  };
+
+  // 根据已播放到第几跳，计算节点/连线/包点高亮状态
+  const computeStateUpTo = (steps: TraceStep[], upToIndex: number, topo: Topology): AnimationState => {
+    const deviceStatus: AnimationState['deviceStatus'] = {};
+    const edgeStatus: AnimationState['edgeStatus'] = {};
+    const bubbles: AnimationState['bubbles'] = {};
+    const packets: AnimationState['packets'] = {};
+
+    for (let i = 0; i <= upToIndex && i < steps.length; i += 1) {
+      const step = steps[i];
+      if (step.status === 'drop') {
+        deviceStatus[step.deviceId] = 'drop';
+        bubbles[step.deviceId] = step.humanSummary;
+      } else if (step.status === 'delivered') {
+        deviceStatus[step.deviceId] = 'delivered';
+      } else if (step.status === 'pass') {
+        deviceStatus[step.deviceId] = 'pass';
+      }
+      // 为这一跳匹配正在穿越的连线，渲染移动包点
+      const linkId = findLinkForStep(topo, step);
+      if (linkId && step.status !== 'drop') {
+        packets[linkId] = {
+          dir: step.direction,
+          label: step.direction === 'forward' ? 'ICMP Req' : 'ICMP Reply',
+        };
+      }
+    }
+    return { deviceStatus, edgeStatus, bubbles, packets };
+  };
+
+  // 发包诊断
+  const runDiagnosis = useCallback(
+    (topo: Topology, src: string, dst: string) => {
+      clearTimers();
+      setAnim(IDLE_ANIMATION);
+      setPlayingIndex(-1);
+      setConclusionRevealed(false);
+      const r = simulatePing(topo, src, dst);
+      setResult(r);
+      setRightTab('diag');
+
+      // 逐跳播放动画
+      r.steps.forEach((_step, idx) => {
+        const t = window.setTimeout(() => {
+          setPlayingIndex(idx);
+          setAnim(computeStateUpTo(r.steps, idx, topo));
+        }, 600 * (idx + 1));
+        timersRef.current.push(t);
+      });
+
+      // 全部结束：停掉包点，并揭晓最终结论
+      const endT = window.setTimeout(() => {
+        setPlayingIndex(-1);
+        setAnim((prev) => ({ ...prev, packets: {} }));
+        setConclusionRevealed(true);
+        // 闯关场景：修复后 Ping 通则授予通关徽章
+        if (r.success) {
+          setCleared((prev) => {
+            if (prev.has(activeScenarioIdRef.current)) return prev;
+            const next = new Set(prev);
+            next.add(activeScenarioIdRef.current);
+            return next;
+          });
+        }
+      }, 600 * (r.steps.length + 1));
+      timersRef.current.push(endT);
+    },
+    [],
+  );
+
+  // 一键修复并重测
+  const handleApplyFix = useCallback(
+    (step: TraceStep) => {
+      if (!step.fixSuggestion) return;
+      setApplying(true);
+      clearTimers();
+      const next = applyFix(topology, step.fixSuggestion);
+      setTopology(next);
+      // 等拓扑更新完再重测
+      setTimeout(() => {
+        runDiagnosis(next, srcDeviceId, dstIp);
+        setApplying(false);
+      }, 50);
+    },
+    [topology, runDiagnosis, srcDeviceId, dstIp],
+  );
+
+  // 切换到某个预设场景（自动填入预设源目）
+  const applyScenario = (preset: ScenarioPreset) => {
+    clearTimers();
+    setTopology(preset.topology);
+    setResult(null);
+    setAnim(IDLE_ANIMATION);
+    setPlayingIndex(-1);
+    setConclusionRevealed(false);
+    setSelectedDeviceId(null);
+    setActiveScenarioId(preset.id);
+    setSrcDeviceId(preset.srcDeviceId);
+    setDstIp(preset.dstIp);
+  };
+
+  // AI 验真弹窗：把某套拓扑加载到主画布
+  const handleLoadTopology = (topo: Topology, src: string, dst: string) => {
+    clearTimers();
+    setTopology(topo);
+    setResult(null);
+    setAnim(IDLE_ANIMATION);
+    setPlayingIndex(-1);
+    setConclusionRevealed(false);
+    setActiveScenarioId('custom');
+    setSrcDeviceId(src);
+    setDstIp(dst);
+    setShowAiLab(false);
+  };
+
+  // 重置场景
+  const handleReset = () => {
+    const preset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId) ?? DEFAULT_PRESET;
+    applyScenario(preset);
+  };
+
+  // 新增设备
+  const handleAddDevice = (type: DeviceType) => {
+    // 取当前节点最大 y，向下方空白区偏移，避免压住连线中心
+    const maxY = topology.devices.reduce((acc, d) => Math.max(acc, d.position.y), 0);
+    const device = makeDevice(type, maxY);
+    setTopology((prev) => ({ ...prev, devices: [...prev.devices, device] }));
+  };
+
+  // 拉线连接
+  const onConnect = useCallback(
+    (conn: Connection) => {
+      setEdges((eds) =>
+        addEdge(
+          { ...conn, label: 'auto', style: { stroke: '#94A3B8', strokeWidth: 1.5 } },
+          eds,
+        ),
+      );
+      // 同步回 topology.links
+      setTopology((prev) => {
+        const sourceDevice = prev.devices.find((d) => d.id === conn.source);
+        const targetDevice = prev.devices.find((d) => d.id === conn.target);
+        if (!sourceDevice || !targetDevice) return prev;
+        const srcPort = nextPort(sourceDevice);
+        const dstPort = nextPort(targetDevice);
+        return {
+          ...prev,
+          links: [
+            ...prev.links,
+            {
+              id: `L-${Date.now()}`,
+              source: { deviceId: conn.source, port: srcPort },
+              target: { deviceId: conn.target, port: dstPort },
+            },
+          ],
+          devices: prev.devices.map((d) => {
+            if (d.id === sourceDevice.id && !d.interfaces.some((i) => i.name === srcPort)) {
+              return { ...d, interfaces: [...d.interfaces, { name: srcPort, mode: d.type === 'switch' ? 'access' : 'routed' }] };
+            }
+            if (d.id === targetDevice.id && !d.interfaces.some((i) => i.name === dstPort)) {
+              return { ...d, interfaces: [...d.interfaces, { name: dstPort, mode: d.type === 'switch' ? 'access' : 'routed' }] };
+            }
+            return d;
+          }),
+        };
+      });
+    },
+    [setEdges, setTopology],
+  );
+
+  // 节点点击选中
+  const onNodeClick = useCallback((_: unknown, node: FlowNode) => {
+    setSelectedDeviceId(node.id);
+    setRightTab('config');
+  }, []);
+
+  const selectedDevice = useMemo(
+    () => topology.devices.find((d) => d.id === selectedDeviceId) ?? null,
+    [topology, selectedDeviceId],
+  );
+
+  const updateSelectedDevice = useCallback(
+    (next: Device) => {
+      setTopology((prev) => ({
+        ...prev,
+        devices: prev.devices.map((d) => (d.id === next.id ? next : d)),
+      }));
+    },
+    [],
+  );
+
+  const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
+
+  return (
+    <div className="flex h-screen flex-col bg-canvas text-ink">
+      {/* 顶部栏 */}
+      <header className="flex h-12 items-center gap-3 border-b border-line bg-surface px-4 shadow-xs">
+        <div className="flex items-center gap-2">
+          <div className="flex h-6 w-6 items-center justify-center rounded bg-brand text-white">
+            <Network size={14} />
+          </div>
+          <span className="text-sm font-semibold">NetLab AI · 拓扑诊所</span>
+        </div>
+
+        {/* 场景分组下拉 */}
+        <select
+          value={activeScenarioId}
+          onChange={(e) => {
+            const preset = SCENARIO_PRESETS.find((p) => p.id === e.target.value);
+            if (preset) applyScenario(preset);
+          }}
+          className="rounded border border-line bg-white px-2 py-1 text-xs text-ink-muted focus:border-brand focus:outline-none"
+        >
+          <optgroup label="教学实验">
+            {SCENARIO_PRESETS.filter((p) => p.category === 'teaching').map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </optgroup>
+          <optgroup label="断网救火闯关">
+            {SCENARIO_PRESETS.filter((p) => p.category === 'troubleshoot').map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </optgroup>
+        </select>
+
+        {/* 通关徽章 */}
+        {activeScenarioId !== 'custom' && cleared.has(activeScenarioId) && (
+          <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep">
+            <Award size={11} /> 已通关
+          </span>
+        )}
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            onClick={() => setShowAiLab(true)}
+            className="flex items-center gap-1.5 rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
+          >
+            <Sparkles size={12} /> AI 建网验真
+          </button>
+          <button
+            onClick={() => runDiagnosis(topology, srcDeviceId, dstIp)}
+            className="flex items-center gap-1.5 rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover"
+          >
+            <Play size={12} /> 发包诊断
+          </button>
+          <button
+            onClick={handleReset}
+            className="flex items-center gap-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
+          >
+            <RotateCcw size={12} /> 重置
+          </button>
+          <button
+            onClick={() => setShowCli(true)}
+            className="flex items-center gap-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
+          >
+            <Download size={12} /> 导出 CLI
+          </button>
+        </div>
+      </header>
+
+      <div className="flex flex-1 overflow-hidden">
+        {/* 左侧栏 */}
+        <aside className="flex w-[220px] shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
+          <div>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">添加设备</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {DEVICE_ADD_BUTTONS.map(({ type, label, icon: Icon }) => (
+                <button
+                  key={type}
+                  onClick={() => handleAddDevice(type)}
+                  className="flex items-center gap-1 rounded border border-line bg-white px-2 py-1.5 text-[11px] text-ink-muted hover:border-brand hover:text-brand"
+                >
+                  <Icon size={12} /> {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 自由选点 Ping */}
+          <div className="rounded-lg border border-line bg-canvas p-2.5">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">自由选点 Ping</div>
+            <label className="mb-1 block">
+              <span className="mb-0.5 block text-[10px] text-ink-faint">源设备</span>
+              <select
+                value={srcDeviceId}
+                onChange={(e) => setSrcDeviceId(e.target.value)}
+                className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+              >
+                {topology.devices.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.id})</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-0.5 block text-[10px] text-ink-faint">目标 IP</span>
+              <input
+                value={dstIp}
+                onChange={(e) => setDstIp(e.target.value)}
+                className="w-full rounded border border-line bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums text-ink focus:border-brand focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <div className="rounded-lg border border-line bg-canvas p-2.5">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">当前任务</div>
+            {(activePreset?.brief ?? []).map((line, i) => (
+              <p key={i} className="mt-1 text-[11px] leading-snug text-ink-muted">
+                {line}
+              </p>
+            ))}
+          </div>
+        </aside>
+
+        {/* 中间画布 */}
+        <main className="relative flex-1">
+          <ReactFlow
+            nodes={nodes as unknown as Node[]}
+            edges={edges}
+            onNodesChange={onNodesChange as unknown as Parameters<typeof ReactFlow>[0]['onNodesChange']}
+            onEdgesChange={onEdgesChange}
+            onConnect={onConnect}
+            onNodeClick={onNodeClick as unknown as Parameters<typeof ReactFlow>[0]['onNodeClick']}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            fitView
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#CBD5E1" />
+            <Controls position="bottom-left" />
+          </ReactFlow>
+        </main>
+
+        {/* 右侧面板 */}
+        <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface">
+          <div className="flex border-b border-line">
+            <button
+              onClick={() => setRightTab('diag')}
+              className={`flex-1 py-2 text-xs ${rightTab === 'diag' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
+            >
+              逐跳诊断
+            </button>
+            <button
+              onClick={() => setRightTab('config')}
+              className={`flex-1 py-2 text-xs ${rightTab === 'config' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
+            >
+              设备配置
+            </button>
+          </div>
+          <div className="flex-1 overflow-hidden">
+            {rightTab === 'diag' ? (
+              <DiagnosticPanel result={result} playingIndex={playingIndex} conclusionRevealed={conclusionRevealed} onApplyFix={handleApplyFix} applying={applying} />
+            ) : (
+              <ConfigPanel device={selectedDevice} onChange={updateSelectedDevice} />
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {showCli && <CliExportModal topology={topology} onClose={() => setShowCli(false)} />}
+      {showAiLab && <AiLabModal onClose={() => setShowAiLab(false)} onLoadTopology={handleLoadTopology} />}
+    </div>
+  );
+}
+
+// ---- helpers ----
+/** 为一跳诊断明细匹配它正在穿越的物理连线 id（用设备 + 出端口反查 link） */
+function findLinkForStep(topo: Topology, step: TraceStep): string | undefined {
+  const port = step.outPort ?? step.inPort;
+  if (!port) return undefined;
+  const link = topo.links.find(
+    (l) =>
+      (l.source.deviceId === step.deviceId && l.source.port === port) ||
+      (l.target.deviceId === step.deviceId && l.target.port === port),
+  );
+  return link?.id;
+}
+
+function nextPort(device: Device): string {
+  for (let i = 1; i <= 24; i += 1) {
+    const name = `G0/0/${i}`;
+    if (!device.interfaces.some((iface) => iface.name === name)) return name;
+  }
+  return `G0/0/99`;
+}

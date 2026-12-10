@@ -1,0 +1,101 @@
+import { memo } from 'react';
+import { EdgeLabelRenderer, BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/react';
+
+export interface PacketEdgeData extends Record<string, unknown> {
+  /** 当前在连线上移动的包点：'forward'=瑞士蓝去程 / 'return'=翡翠绿回程 / undefined=静止 */
+  packetDir?: 'forward' | 'return';
+  /** 包点标签，如 ICMP Req / ICMP Reply */
+  packetLabel?: string;
+  /** 连线基础描边色 */
+  stroke?: string;
+  strokeWidth?: number;
+  label?: string;
+  labelStyle?: React.CSSProperties;
+  labelBgStyle?: React.CSSProperties;
+}
+
+/**
+ * 自定义 Edge：在发包动画播放到每一跳时，沿 SVG 贝塞尔路径渲染一个平滑移动的发光数据包圆点。
+ * 去程瑞士蓝、回程翡翠绿，带简短协议标签。
+ */
+function PacketEdge({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  data,
+}: EdgeProps) {
+  const [path, labelX, labelY] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+  });
+
+  const d = (data ?? {}) as PacketEdgeData;
+  const packetDir = d.packetDir;
+  const stroke = d.stroke ?? '#94A3B8';
+  const strokeWidth = d.strokeWidth ?? 1.5;
+
+  const packetColor = packetDir === 'forward' ? '#2563EB' : packetDir === 'return' ? '#10B981' : undefined;
+
+  return (
+    <>
+      <BaseEdge id={id} path={path} style={{ stroke, strokeWidth }} />
+
+      {/* 沿路径平滑移动的发光数据包圆点 */}
+      {packetDir && packetColor && (
+        <>
+          {/* 外圈光晕 */}
+          <circle r={9} fill={packetColor} opacity={0.25}>
+            <animateMotion dur="0.9s" repeatCount="indefinite" path={path} />
+          </circle>
+          {/* 核心圆点 */}
+          <circle r={4} fill={packetColor} stroke="#FFFFFF" strokeWidth={1.5}>
+            <animateMotion dur="0.9s" repeatCount="indefinite" path={path} />
+          </circle>
+        </>
+      )}
+
+      {d.label && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+              fontSize: 10,
+              fontFamily: 'JetBrains Mono, Consolas, monospace',
+              ...d.labelStyle,
+            }}
+            className="pointer-events-none rounded px-1 py-0.5"
+          >
+            {d.label}
+          </div>
+        </EdgeLabelRenderer>
+      )}
+
+      {/* 数据包标签（跟随包点移动） */}
+      {packetDir && packetColor && d.packetLabel && (
+        <EdgeLabelRenderer>
+          <div className="nodrag nopan pointer-events-none absolute">
+            <div style={{ transform: `translate(${sourceX}px, ${sourceY - 14}px)` }}>
+              <span
+                className="font-mono text-[9px] font-semibold"
+                style={{ color: packetColor }}
+              >
+                {d.packetLabel}
+              </span>
+            </div>
+          </div>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+
+export default memo(PacketEdge);
