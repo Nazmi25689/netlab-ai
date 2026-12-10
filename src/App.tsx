@@ -12,7 +12,7 @@ import {
   type Node,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award } from 'lucide-react';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square } from 'lucide-react';
 
 import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
@@ -50,11 +50,22 @@ function makeDevice(type: DeviceType, topY = 100): Device {
     id,
     name: `${labelMap[type]}${deviceSeq}`,
     type,
-    // 避开现有连线中心区：取当前最大 y + 130，向下方空白区偏移
     position: { x: 100 + Math.random() * 200, y: topY + 130 },
     interfaces: [{ name: 'G0/0/1', mode: type === 'switch' ? 'access' : 'routed' }],
   };
 }
+
+interface TourStep {
+  label: string;
+  hint: string;
+}
+
+const TOUR_STEPS: TourStep[] = [
+  { label: '① 排障：R1 爆红揪出 ACL 顺序写反', hint: '发包诊断中——注意右侧逐跳面板，R1 会爆红并指出 ACL 顺序写反' },
+  { label: '② 一键修复并重测：全绿通关', hint: '自动应用修复，去程 + 回程全绿，右上角拿到「已通关」徽章' },
+  { label: '③ 导出 CLI：华为 eNSP / 思科配置', hint: '打开导出弹窗，预览华为与思科配置，3 秒后自动关闭' },
+  { label: '④ AI 建网验真：识图→引擎验真→纠错', hint: '自动跑通一次防幻觉 3 步流水线，最终停在结果页供你亲自体验' },
+];
 
 export default function App() {
   const [topology, setTopology] = useState<Topology>(DEFAULT_PRESET.topology);
@@ -77,7 +88,15 @@ export default function App() {
   const [activeScenarioId, setActiveScenarioId] = useState<string>(DEFAULT_PRESET.id);
   // 通关徽章
   const [cleared, setCleared] = useState<Set<string>>(new Set());
-  const timersRef = useRef<number[]>([]);
+  // 30 秒体验导览
+  const [tourActive, setTourActive] = useState(false);
+  const [tourIdx, setTourIdx] = useState(-1);
+  // AI 建网弹窗是否需要「打开即自动跑流水线」（导览 Step 4 用）
+  const [aiLabAutoRun, setAiLabAutoRun] = useState(false);
+  // 诊断动画定时器（runDiagnosis 专属）
+  const diagTimersRef = useRef<number[]>([]);
+  // 30 秒导览定时器（startTour 专属，绝不能被诊断动画误清）
+  const tourTimersRef = useRef<number[]>([]);
   // 供定时器回调读取最新场景 id
   const activeScenarioIdRef = useRef<string>(activeScenarioId);
   activeScenarioIdRef.current = activeScenarioId;
@@ -124,10 +143,15 @@ export default function App() {
     );
   }, [anim, setEdges]);
 
-  const clearTimers = () => {
-    timersRef.current.forEach((t) => window.clearTimeout(t));
-    timersRef.current = [];
-  };
+  const clearDiagTimers = useCallback(() => {
+    diagTimersRef.current.forEach((t) => window.clearTimeout(t));
+    diagTimersRef.current = [];
+  }, []);
+
+  const clearTourTimers = useCallback(() => {
+    tourTimersRef.current.forEach((t) => window.clearTimeout(t));
+    tourTimersRef.current = [];
+  }, []);
 
   // 根据已播放到第几跳，计算节点/连线/包点高亮状态
   const computeStateUpTo = (steps: TraceStep[], upToIndex: number, topo: Topology): AnimationState => {
@@ -165,7 +189,7 @@ export default function App() {
   // 发包诊断
   const runDiagnosis = useCallback(
     (topo: Topology, src: string, dst: string) => {
-      clearTimers();
+      clearDiagTimers();
       setAnim(IDLE_ANIMATION);
       setPlayingIndex(-1);
       setConclusionRevealed(false);
@@ -179,7 +203,7 @@ export default function App() {
           setPlayingIndex(idx);
           setAnim(computeStateUpTo(r.steps, idx, topo));
         }, 600 * (idx + 1));
-        timersRef.current.push(t);
+        diagTimersRef.current.push(t);
       });
 
       // 全部结束：停掉包点，并揭晓最终结论
@@ -197,9 +221,9 @@ export default function App() {
           });
         }
       }, 600 * (r.steps.length + 1));
-      timersRef.current.push(endT);
+      diagTimersRef.current.push(endT);
     },
-    [],
+    [clearDiagTimers],
   );
 
   // 一键修复并重测
@@ -207,7 +231,7 @@ export default function App() {
     (step: TraceStep) => {
       if (!step.fixSuggestion) return;
       setApplying(true);
-      clearTimers();
+      clearDiagTimers();
       const next = applyFix(topology, step.fixSuggestion);
       setTopology(next);
       // 等拓扑更新完再重测
@@ -216,12 +240,12 @@ export default function App() {
         setApplying(false);
       }, 50);
     },
-    [topology, runDiagnosis, srcDeviceId, dstIp],
+    [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers],
   );
 
   // 切换到某个预设场景（自动填入预设源目）
   const applyScenario = (preset: ScenarioPreset) => {
-    clearTimers();
+    clearDiagTimers();
     setTopology(preset.topology);
     setResult(null);
     setAnim(IDLE_ANIMATION);
@@ -235,7 +259,7 @@ export default function App() {
 
   // AI 验真弹窗：把某套拓扑加载到主画布
   const handleLoadTopology = (topo: Topology, src: string, dst: string) => {
-    clearTimers();
+    clearDiagTimers();
     setTopology(topo);
     setResult(null);
     setAnim(IDLE_ANIMATION);
@@ -325,15 +349,82 @@ export default function App() {
 
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
 
+  // ============================================================
+  // 30 秒体验自动导览
+  // ============================================================
+  const stopTour = useCallback(() => {
+    clearTourTimers();
+    clearDiagTimers();
+    setTourActive(false);
+    setTourIdx(-1);
+    setAiLabAutoRun(false);
+  }, [clearTourTimers, clearDiagTimers]);
+
+  const startTour = useCallback(() => {
+    // Step 0：先回到默认故障场景，保证有「R1 爆红」效果
+    const preset = DEFAULT_PRESET;
+    applyScenario(preset);
+    setTourActive(true);
+    setTourIdx(0);
+
+    // 等场景切换完成后再触发诊断
+    const t1 = window.setTimeout(() => {
+      runDiagnosis(preset.topology, preset.srcDeviceId, preset.dstIp);
+    }, 350);
+    tourTimersRef.current.push(t1);
+
+    // 等 Step1（发包）动画结束 → 自动一键修复
+    // 原场景 steps.length + 1 ≈ 5*600ms = 3s；留 4.5s 缓冲
+    const t2 = window.setTimeout(() => {
+      setTourIdx(1);
+      // 手动模拟「一键修复」
+      const r = simulatePing(preset.topology, preset.srcDeviceId, preset.dstIp);
+      if (r.failure?.fixSuggestion) {
+        const next = applyFix(preset.topology, r.failure.fixSuggestion);
+        setTopology(next);
+        const innerT = window.setTimeout(() => {
+          runDiagnosis(next, preset.srcDeviceId, preset.dstIp);
+        }, 200);
+        tourTimersRef.current.push(innerT);
+      }
+    }, 4800);
+    tourTimersRef.current.push(t2);
+
+    // Step 3：等待修复后动画播放完 → 打开导出弹窗
+    const t3 = window.setTimeout(() => {
+      setTourIdx(2);
+      setShowCli(true);
+    }, 4800 + 3800);
+    tourTimersRef.current.push(t3);
+
+    // 3 秒后关闭导出弹窗 → 打开 AI 建网弹窗（自动跑流水线）
+    const t4 = window.setTimeout(() => {
+      setShowCli(false);
+      setTourIdx(3);
+      setAiLabAutoRun(true);
+      setShowAiLab(true);
+    }, 4800 + 3800 + 2800);
+    tourTimersRef.current.push(t4);
+  }, [runDiagnosis, applyScenario]);
+
+  // 弹窗外关时自动结束 tour
+  useEffect(() => {
+    if (!showAiLab && tourActive && tourIdx >= 3) {
+      stopTour();
+    }
+  }, [showAiLab, tourActive, tourIdx, stopTour]);
+
+  const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
+
   return (
     <div className="flex h-screen flex-col bg-canvas text-ink">
       {/* 顶部栏 */}
-      <header className="flex h-12 items-center gap-3 border-b border-line bg-surface px-4 shadow-xs">
-        <div className="flex items-center gap-2">
+      <header className="flex h-12 items-center gap-2 border-b border-line bg-surface px-3 shadow-xs">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="flex h-6 w-6 items-center justify-center rounded bg-brand text-white">
             <Network size={14} />
           </div>
-          <span className="text-sm font-semibold">NetLab AI · 拓扑诊所</span>
+          <span className="text-sm font-semibold whitespace-nowrap">NetLab AI · 拓扑诊所</span>
         </div>
 
         {/* 场景分组下拉 */}
@@ -343,7 +434,7 @@ export default function App() {
             const preset = SCENARIO_PRESETS.find((p) => p.id === e.target.value);
             if (preset) applyScenario(preset);
           }}
-          className="rounded border border-line bg-white px-2 py-1 text-xs text-ink-muted focus:border-brand focus:outline-none"
+          className="max-w-[230px] truncate rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink-muted focus:border-brand focus:outline-none"
         >
           <optgroup label="教学实验">
             {SCENARIO_PRESETS.filter((p) => p.category === 'teaching').map((p) => (
@@ -360,14 +451,29 @@ export default function App() {
 
         {/* 通关徽章 */}
         {activeScenarioId !== 'custom' && cleared.has(activeScenarioId) && (
-          <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep">
+          <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep shrink-0">
             <Award size={11} /> 已通关
           </span>
         )}
 
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex items-center gap-1.5 shrink-0">
+          {tourActive ? (
+            <button
+              onClick={stopTour}
+              className="flex items-center gap-1.5 rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-xs font-semibold text-danger-deep hover:bg-danger hover:text-white"
+            >
+              <Square size={12} /> 停止 / 接管
+            </button>
+          ) : (
+            <button
+              onClick={startTour}
+              className="flex items-center gap-1.5 rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
+            >
+              <Clapperboard size={12} /> 30 秒体验
+            </button>
+          )}
           <button
-            onClick={() => setShowAiLab(true)}
+            onClick={() => { setAiLabAutoRun(false); setShowAiLab(true); }}
             className="flex items-center gap-1.5 rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
           >
             <Sparkles size={12} /> AI 建网验真
@@ -388,10 +494,24 @@ export default function App() {
             onClick={() => setShowCli(true)}
             className="flex items-center gap-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
           >
-            <Download size={12} /> 导出 CLI
+            <Download size={12} /> 导出 / 报告
           </button>
         </div>
       </header>
+
+      {/* 30 秒体验进度条 */}
+      {tourActive && tourIdx >= 0 && (
+        <div className="border-b border-warn bg-warn-soft px-4 py-1.5">
+          <div className="mb-1 flex items-center gap-2 text-[11px]">
+            <span className="font-semibold text-ink">▶ {TOUR_STEPS[tourIdx].label}</span>
+            <span className="text-ink-muted">· {TOUR_STEPS[tourIdx].hint}</span>
+            <span className="ml-auto font-mono text-[10px] text-ink-faint">{progressPct}%</span>
+          </div>
+          <div className="h-1 overflow-hidden rounded bg-line">
+            <div className="h-full bg-warn transition-all" style={{ width: `${progressPct}%` }} />
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         {/* 左侧栏 */}
@@ -446,14 +566,14 @@ export default function App() {
               ))
             ) : (
               <p className="mt-1 text-[11px] leading-snug text-ink-muted">
-                当前为 AI 建网验真或手动搭建的自定义拓扑，可点击「▶ 发包诊断」或「导出 CLI」测试。
+                当前为 AI 建网验真或手动搭建的自定义拓扑，可点击「▶ 发包诊断」或「导出 / 报告」测试。
               </p>
             )}
           </div>
         </aside>
 
         {/* 中间画布 */}
-        <main className="relative flex-1">
+        <main className="relative flex-1 overflow-hidden">
           <ReactFlow
             nodes={nodes as unknown as Node[]}
             edges={edges}
@@ -497,8 +617,22 @@ export default function App() {
         </aside>
       </div>
 
-      {showCli && <CliExportModal topology={topology} onClose={() => setShowCli(false)} />}
-      {showAiLab && <AiLabModal onClose={() => setShowAiLab(false)} onLoadTopology={handleLoadTopology} />}
+      {showCli && (
+        <CliExportModal
+          topology={topology}
+          result={result}
+          scenarioBrief={activePreset?.brief}
+          scenarioName={activePreset?.name}
+          onClose={() => setShowCli(false)}
+        />
+      )}
+      {showAiLab && (
+        <AiLabModal
+          onClose={() => { setShowAiLab(false); setAiLabAutoRun(false); }}
+          onLoadTopology={handleLoadTopology}
+          autoRunOnOpen={aiLabAutoRun}
+        />
+      )}
     </div>
   );
 }
