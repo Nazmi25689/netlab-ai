@@ -226,6 +226,10 @@ export function applyFix(topology: Topology, suggestion: FixSuggestion): Topolog
 
     case 'reorder-acl': {
       reorderAclRules(device, String(patch.moveRuleId ?? ''), String(patch.beforeRuleId ?? ''));
+      // 换序后顺手按 10, 20, 30... 重新编号规则 id，保持与 CLI 序号一致
+      if (device.acls) {
+        device.acls = device.acls.map((rule, i) => ({ ...rule, id: `${(i + 1) * 10}` }));
+      }
       break;
     }
 

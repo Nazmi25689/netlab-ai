@@ -86,7 +86,7 @@ export default function AiLabModal({ onClose, onLoadTopology }: Props) {
         {/* 头部 */}
         <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
           <Sparkles size={15} className="text-brand" />
-          <span className="text-sm font-semibold text-ink">✨ AI 建网 × 确定性引擎防幻觉验真</span>
+          <span className="text-sm font-semibold text-ink">AI 建网 × 确定性引擎防幻觉验真</span>
           <button onClick={onClose} aria-label="关闭" className="ml-auto text-ink-muted hover:text-ink">
             <X size={16} />
           </button>

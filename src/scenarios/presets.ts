@@ -283,7 +283,7 @@ const trunkMissing: ScenarioPreset = {
   id: 'trouble-trunk-vlan',
   name: '⑥ 跨楼层互 Ping 不通（Trunk 漏放行 VLAN 20）',
   category: 'troubleshoot',
-  brief: ['同部门两台 PC 都在 VLAN 20，但 SW1 上联 Trunk 只放行了 VLAN 10，VLAN 20 被拦。'],
+  brief: ['同部门两台 PC 都在 VLAN 20，但 SW-3F 上联 Trunk 只放行了 VLAN 10，VLAN 20 被拦。'],
   srcDeviceId: 'pc1',
   dstIp: '192.168.20.30',
   topology: {

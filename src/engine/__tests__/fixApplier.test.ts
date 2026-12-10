@@ -220,8 +220,11 @@ describe('一键修复执行器', () => {
     const result = simulatePing(after, 'pc1', '10.0.20.20');
     expect(result.success).toBe(true);
     const r1Acls = after.devices.find((d) => d.id === 'r1')!.acls!;
-    expect(r1Acls[0].id).toBe('20');
-    expect(r1Acls[1].id).toBe('10');
+    // 换序后 permit 排到 deny 之前；id 按 10/20 自动重排
+    expect(r1Acls[0].action).toBe('permit');
+    expect(r1Acls[1].action).toBe('deny');
+    expect(r1Acls[0].id).toBe('10');
+    expect(r1Acls[1].id).toBe('20');
   });
 
   it('add-acl-permit：在隐式 deny 末尾补一条 permit 后 Ping 通', () => {

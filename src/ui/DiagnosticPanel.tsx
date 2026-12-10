@@ -104,11 +104,12 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
         </div>
       )}
 
-      {/* 跳列表：播放期按跳数逐步高亮 */}
+      {/* 跳列表：播放中只渲染已播跳次（index <= playingIndex），揭晓后展示全部，做到真正逐跳揭晓 */}
       <div className="flex-1 space-y-1.5 overflow-y-auto px-2 pb-3">
-        {result.steps.map((step, index) => (
-          <StepRow key={`${step.direction}-${step.hopIndex}-${index}`} step={step} active={index === playingIndex} />
-        ))}
+        {result.steps.map((step, index) => {
+          if (!conclusionRevealed && index > playingIndex) return null;
+          return <StepRow key={`${step.direction}-${step.hopIndex}-${index}`} step={step} active={index === playingIndex} />;
+        })}
       </div>
     </div>
   );

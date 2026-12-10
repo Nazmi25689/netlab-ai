@@ -79,18 +79,21 @@ function PacketEdge({
         </EdgeLabelRenderer>
       )}
 
-      {/* 数据包标签（跟随包点移动） */}
+      {/* 数据包标签：锚定在中点端口标签正上方，垂直错开 >=18px，避免压住 G0/0/x ↔ G0/0/x */}
       {packetDir && packetColor && d.packetLabel && (
         <EdgeLabelRenderer>
-          <div className="nodrag nopan pointer-events-none absolute">
-            <div style={{ transform: `translate(${sourceX}px, ${sourceY - 14}px)` }}>
-              <span
-                className="font-mono text-[9px] font-semibold"
-                style={{ color: packetColor }}
-              >
-                {d.packetLabel}
-              </span>
-            </div>
+          <div
+            className="nodrag nopan pointer-events-none absolute"
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY - 20}px)`,
+            }}
+          >
+            <span
+              className="rounded px-1 font-mono text-[9px] font-semibold"
+              style={{ color: packetColor, backgroundColor: '#FFFFFF' }}
+            >
+              {d.packetLabel}
+            </span>
           </div>
         </EdgeLabelRenderer>
       )}

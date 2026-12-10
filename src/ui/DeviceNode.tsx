@@ -54,7 +54,7 @@ function DeviceNode({ data }: NodeProps) {
       )}
       <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-2 !border-surface !bg-ink-faint" />
       {bubble && (
-        <div className="pointer-events-none absolute -top-9 left-1/2 z-10 w-52 -translate-x-1/2 rounded-md border border-danger bg-danger-soft px-2.5 py-1.5 text-[11px] leading-snug text-danger-deep shadow-md">
+        <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 w-52 -translate-x-1/2 rounded-md border border-danger bg-danger-soft px-2.5 py-1.5 text-[11px] leading-snug text-danger-deep shadow-md">
           {bubble}
           <div className="absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-b border-r border-danger bg-danger-soft" />
         </div>

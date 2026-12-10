@@ -146,12 +146,16 @@ export default function App() {
       } else if (step.status === 'pass') {
         deviceStatus[step.deviceId] = 'pass';
       }
-      // 为这一跳匹配正在穿越的连线，渲染移动包点
-      const linkId = findLinkForStep(topo, step);
-      if (linkId && step.status !== 'drop') {
+    }
+
+    // 包点只高亮「当前跳」正在穿越的那一条连线，避免去程回程同时满屏亮
+    const currentStep = steps[upToIndex];
+    if (currentStep && currentStep.status !== 'drop') {
+      const linkId = findLinkForStep(topo, currentStep);
+      if (linkId) {
         packets[linkId] = {
-          dir: step.direction,
-          label: step.direction === 'forward' ? 'ICMP Req' : 'ICMP Reply',
+          dir: currentStep.direction,
+          label: currentStep.direction === 'forward' ? 'ICMP Req' : 'ICMP Reply',
         };
       }
     }
@@ -351,6 +355,7 @@ export default function App() {
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </optgroup>
+          <option value="custom">✨ AI / 自定义拓扑</option>
         </select>
 
         {/* 通关徽章 */}
@@ -433,11 +438,17 @@ export default function App() {
 
           <div className="rounded-lg border border-line bg-canvas p-2.5">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">当前任务</div>
-            {(activePreset?.brief ?? []).map((line, i) => (
-              <p key={i} className="mt-1 text-[11px] leading-snug text-ink-muted">
-                {line}
+            {activePreset ? (
+              activePreset.brief.map((line, i) => (
+                <p key={i} className="mt-1 text-[11px] leading-snug text-ink-muted">
+                  {line}
+                </p>
+              ))
+            ) : (
+              <p className="mt-1 text-[11px] leading-snug text-ink-muted">
+                当前为 AI 建网验真或手动搭建的自定义拓扑，可点击「▶ 发包诊断」或「导出 CLI」测试。
               </p>
-            ))}
+            )}
           </div>
         </aside>
 
