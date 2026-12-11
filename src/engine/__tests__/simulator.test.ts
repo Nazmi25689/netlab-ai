@@ -581,8 +581,9 @@ describe('CLI 导出', () => {
     expect(output).toContain('switchport mode trunk');
     expect(output).toContain('switchport trunk allowed vlan 10,20');
     expect(output).toContain('encapsulation dot1Q 10');
-    expect(output).toContain('access-list 3000 permit icmp 10.0.10.0 0.0.0.255 10.0.30.0 0.0.0.255');
-    expect(output).toContain('ip access-group 3000 in');
+    // 华为扩展 ACL 3000 映射为思科合法扩展号段 100-199
+    expect(output).toContain('access-list 100 permit icmp 10.0.10.0 0.0.0.255 10.0.30.0 0.0.0.255');
+    expect(output).toContain('ip access-group 100 in');
     expect(output).toContain('ip route 10.0.30.0 255.255.255.0 10.0.20.2');
   });
 });

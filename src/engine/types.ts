@@ -75,6 +75,13 @@ export interface Device {
   ospfEnabled?: boolean;
   /** ACL 规则集合，同 aclId 的规则按数组顺序逐条匹配 */
   acls?: AclRule[];
+  /** 出口 NAT（Easy IP / PAT）：在 egressInterface 上把私网源地址转换成该接口的公网 IP */
+  natOutbound?: {
+    /** 出口（公网侧）接口名，例如 G0/0/1 */
+    egressInterface: string;
+    /** 允许被转换的内网源网段（CIDR）；缺省表示全部私网源 */
+    aclSrcCidr?: string;
+  };
 }
 
 export interface LinkEndpoint {
@@ -109,6 +116,7 @@ export type FixKind =
   | 'reorder-acl'
   | 'add-acl-permit'
   | 'enable-ospf'
+  | 'enable-nat'
   | 'check-cabling'
   | 'check-ip-config';
 
@@ -152,6 +160,28 @@ export interface PacketSnapshot {
   icmpType?: string;
   /** TCP / UDP 目的端口 */
   dstPort?: number;
+  /** 这一跳若发生了出口 NAT 地址转换，记录转换前后的地址与方向 */
+  natTranslated?: {
+    fromIp: string;
+    toIp: string;
+    /** snat = 去程私网源 → 公网出口 IP；dnat = 回程公网目的 → 内网原主机 */
+    direction: 'snat' | 'dnat';
+  };
+}
+
+/** 实时路由表（RIB）的一行：设备当前生效的路由表项 */
+export interface RouteTableRow {
+  protocol: 'connected' | 'static' | 'ospf';
+  /** 协议缩写徽章：C 直连 / S 静态 / O OSPF */
+  code: 'C' | 'S' | 'O';
+  /** 目标网段，CIDR 格式 */
+  destination: string;
+  /** 下一跳 IP；直连网段缺省 */
+  nextHop?: string;
+  /** 出接口名 */
+  outInterface?: string;
+  /** 路由开销：直连 0、静态取配置值、OSPF 取跳数 */
+  metric: number;
 }
 
 export interface TraceStep {

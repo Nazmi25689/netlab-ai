@@ -27,7 +27,7 @@ import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenari
 import { simulatePing } from './engine/simulator';
 import { applyFix } from './engine/fixApplier';
 import { decodeTopologyFromHash, type SharePayload } from './engine/shareCodec';
-import type { Device, DeviceType, PingResult, Topology, TraceStep } from './engine/types';
+import type { Device, DeviceType, Link, PingResult, Topology, TraceStep } from './engine/types';
 
 const nodeTypes = { device: DeviceNode };
 const edgeTypes = { packet: PacketEdge };
@@ -65,8 +65,9 @@ interface TourStep {
 const TOUR_STEPS: TourStep[] = [
   { label: '① 排障：R1 爆红揪出 ACL 顺序写反', hint: '发包诊断中——注意右侧逐跳面板，R1 会爆红并指出 ACL 顺序写反' },
   { label: '② 一键修复并重测：全绿通关', hint: '自动应用修复，去程 + 回程全绿，右上角拿到「已通关」徽章' },
-  { label: '③ 导出 CLI：华为 eNSP / 思科配置', hint: '打开导出弹窗，预览华为与思科配置，3 秒后自动关闭' },
-  { label: '④ AI 建网验真：识图→引擎验真→纠错', hint: '自动跑通一次防幻觉 3 步流水线，最终停在结果页供你亲自体验' },
+  { label: '③ 剪断 OSPF 主链路：实时路由表重收敛', hint: '自动切断 R1 ↔ R3，R1 实时路由表改走 R2，发包自动绕行全绿通' },
+  { label: '④ 导出 CLI / A4 报告 / URL 分享', hint: '导出弹窗依次展示华为、思科配置、A4 实验报告与零后端分享链接' },
+  { label: '⑤ AI 建网验真：识图→引擎验真→纠错', hint: '自动跑通一次防幻觉 3 步流水线，最终停在结果页供你亲自体验' },
 ];
 
 export default function App() {
@@ -469,8 +470,7 @@ export default function App() {
     }, 350);
     tourTimersRef.current.push(t1);
 
-    // 等 Step1（发包）动画结束 → 自动一键修复
-    // 原场景 steps.length + 1 ≈ 5*600ms = 3s；留 4.5s 缓冲
+    // Step 1：等发包动画结束 → 自动一键修复并重测
     const t2 = window.setTimeout(() => {
       setTourIdx(1);
       // 手动模拟「一键修复」
@@ -483,29 +483,53 @@ export default function App() {
         }, 200);
         tourTimersRef.current.push(innerT);
       }
-    }, 4800);
+    }, 6000);
     tourTimersRef.current.push(t2);
 
-    // Step 3：等待修复后动画播放完 → 打开导出弹窗
+    // Step 2：切到 OSPF 三角拓扑 → 剪断 R1 ↔ R3 → 选中 R1 看实时路由表重收敛 → 发包绕行 R2
     const t3 = window.setTimeout(() => {
       setTourIdx(2);
-      setShowCli(true);
-    }, 4800 + 3800);
+      const ospf = SCENARIO_PRESETS.find((p) => p.id === 'teach-ospf') ?? DEFAULT_PRESET;
+      applyScenario(ospf);
+      const cutTopo: Topology = {
+        ...ospf.topology,
+        links: ospf.topology.links.map((link) => (isR1R3Link(link) ? { ...link, disabled: true } : link)),
+      };
+      // 先让画布切到 OSPF 拓扑，再剪断主链路并选中 R1 展示 RIB
+      const cutT = window.setTimeout(() => {
+        setTopology(cutTopo);
+        setSelectedDeviceId('r1');
+        setRightTab('config');
+      }, 500);
+      tourTimersRef.current.push(cutT);
+
+      const diagT = window.setTimeout(() => {
+        runDiagnosis(cutTopo, ospf.srcDeviceId, ospf.dstIp);
+      }, 2500);
+      tourTimersRef.current.push(diagT);
+    }, 12000);
     tourTimersRef.current.push(t3);
 
-    // 3 秒后关闭导出弹窗 → 打开 AI 建网弹窗（自动跑流水线）
+    // Step 3：打开导出弹窗（自动轮播 华为 / 思科 / A4 报告 / URL 分享）
     const t4 = window.setTimeout(() => {
-      setShowCli(false);
       setTourIdx(3);
+      setShowCli(true);
+    }, 21000);
+    tourTimersRef.current.push(t4);
+
+    // Step 4：关闭导出弹窗 → 打开 AI 建网弹窗（自动跑流水线）
+    const t5 = window.setTimeout(() => {
+      setShowCli(false);
+      setTourIdx(4);
       setAiLabAutoRun(true);
       setShowAiLab(true);
-    }, 4800 + 3800 + 2800);
-    tourTimersRef.current.push(t4);
+    }, 30000);
+    tourTimersRef.current.push(t5);
   }, [runDiagnosis, applyScenario]);
 
-  // 弹窗外关时自动结束 tour
+  // AI 建网弹窗外关时自动结束 tour
   useEffect(() => {
-    if (!showAiLab && tourActive && tourIdx >= 3) {
+    if (!showAiLab && tourActive && tourIdx >= TOUR_STEPS.length - 1) {
       stopTour();
     }
   }, [showAiLab, tourActive, tourIdx, stopTour]);
@@ -741,7 +765,7 @@ export default function App() {
             {rightTab === 'diag' ? (
               <DiagnosticPanel result={result} playingIndex={playingIndex} conclusionRevealed={conclusionRevealed} onApplyFix={handleApplyFix} applying={applying} />
             ) : (
-              <ConfigPanel device={selectedDevice} onChange={updateSelectedDevice} />
+              <ConfigPanel device={selectedDevice} topology={topology} onChange={updateSelectedDevice} />
             )}
           </div>
         </aside>
@@ -756,6 +780,7 @@ export default function App() {
           srcDeviceId={srcDeviceId}
           dstIp={dstIp}
           onImportTopology={handleImportTopology}
+          autoCycleTabs={tourActive && tourIdx === 3}
           onClose={() => setShowCli(false)}
         />
       )}
@@ -771,6 +796,14 @@ export default function App() {
 }
 
 // ---- helpers ----
+/** 场景 ④ OSPF 三角拓扑里的 R1 ↔ R3 主链路（导览 Step 3 自动剪断它） */
+function isR1R3Link(link: Link): boolean {
+  return (
+    (link.source.deviceId === 'r1' && link.target.deviceId === 'r3') ||
+    (link.source.deviceId === 'r3' && link.target.deviceId === 'r1')
+  );
+}
+
 /** 为一跳诊断明细匹配它正在穿越的物理连线 id（用设备 + 出端口反查 link） */
 function findLinkForStep(topo: Topology, step: TraceStep): string | undefined {
   const port = step.outPort ?? step.inPort;

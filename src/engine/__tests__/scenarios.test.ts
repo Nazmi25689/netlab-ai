@@ -12,10 +12,11 @@ function run(preset: ScenarioPreset) {
   return simulatePing(preset.topology, preset.srcDeviceId, preset.dstIp);
 }
 
-describe('8 大经典场景', () => {
-  it('包含 4 个教学 + 4 个闯关场景', () => {
+describe('9 大经典场景', () => {
+  it('包含 4 个教学 + 5 个闯关场景（含第 9 关缺出口 NAT）', () => {
     expect(TEACHING.length).toBe(4);
-    expect(TROUBLE.length).toBe(4);
+    expect(TROUBLE.length).toBe(5);
+    expect(TROUBLE.some((p) => p.id === 'trouble-nat-missing')).toBe(true);
   });
 
   describe.each(TEACHING)('教学场景默认全通：$name', (preset) => {

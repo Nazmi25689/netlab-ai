@@ -415,6 +415,46 @@ const composite: ScenarioPreset = {
   },
 };
 
+// ============================================================
+// 闯关 ⑨ 内网电脑无法访问公网（缺出口 NAT / Easy IP）
+// ============================================================
+const natMissing: ScenarioPreset = {
+  id: 'trouble-nat-missing',
+  name: '⑨ 断网救火：内网电脑无法访问公网（缺出口 NAT）',
+  category: 'troubleshoot',
+  brief: [
+    '办公内网 PC(192.168.10.10) 要访问公网服务器(202.100.1.100)，但出口路由器 R1 的外口 G0/0/1 没开 NAT：公网不认识私网 IP，包被丢掉。',
+    '修复思路：在 R1 出口开启 NAT（Easy IP / PAT），把私网源地址转换成外口公网 IP 202.100.1.1。',
+  ],
+  srcDeviceId: 'pc-office',
+  dstIp: '202.100.1.100',
+  topology: {
+    devices: [
+      {
+        id: 'pc-office', name: '办公 PC', type: 'pc', position: { x: 40, y: 240 },
+        interfaces: [{ name: 'G0/0/1', ip: '192.168.10.10', mask: '255.255.255.0', gateway: '192.168.10.1' }],
+      },
+      {
+        id: 'r1', name: 'R1', type: 'router', position: { x: 480, y: 240 },
+        interfaces: [
+          // 内口：私网网关
+          { name: 'G0/0/0', ip: '192.168.10.1', mask: '255.255.255.0', mode: 'routed' },
+          // 外口：公网地址；故障：缺 natOutbound（Easy IP）
+          { name: 'G0/0/1', ip: '202.100.1.1', mask: '255.255.255.0', mode: 'routed' },
+        ],
+      },
+      {
+        id: 'srv-pub', name: '公网服务器', type: 'server', position: { x: 900, y: 240 },
+        interfaces: [{ name: 'G0/0/1', ip: '202.100.1.100', mask: '255.255.255.0', gateway: '202.100.1.1' }],
+      },
+    ],
+    links: [
+      { id: lid(), source: { deviceId: 'pc-office', port: 'G0/0/1' }, target: { deviceId: 'r1', port: 'G0/0/0' } },
+      { id: lid(), source: { deviceId: 'r1', port: 'G0/0/1' }, target: { deviceId: 'srv-pub', port: 'G0/0/1' } },
+    ],
+  },
+};
+
 export const SCENARIO_PRESETS: ScenarioPreset[] = [
   sameVsCross,
   vlanTrunk,
@@ -424,6 +464,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
   trunkMissing,
   returnRoute,
   composite,
+  natMissing,
 ];
 
 /** 默认首屏 = 闯关 ⑤ 宿舍电脑连不上教务系统 */

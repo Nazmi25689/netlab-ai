@@ -13,6 +13,7 @@ function cloneTopology(topology: Topology): Topology {
       interfaces: device.interfaces.map((iface) => ({ ...iface })),
       staticRoutes: device.staticRoutes ? device.staticRoutes.map((route) => ({ ...route })) : undefined,
       acls: device.acls ? device.acls.map((rule) => ({ ...rule })) : undefined,
+      natOutbound: device.natOutbound ? { ...device.natOutbound } : undefined,
     })),
     links: topology.links.map((link) => ({
       ...link,
@@ -255,6 +256,16 @@ export function applyFix(topology: Topology, suggestion: FixSuggestion): Topolog
 
     case 'enable-ospf': {
       device.ospfEnabled = true;
+      break;
+    }
+
+    case 'enable-nat': {
+      const egressInterface = String(patch.egressInterface ?? suggestion.interfaceName ?? '');
+      if (!egressInterface) return next;
+      device.natOutbound = {
+        egressInterface,
+        aclSrcCidr: patch.aclSrcCidr ? String(patch.aclSrcCidr) : undefined,
+      };
       break;
     }
 

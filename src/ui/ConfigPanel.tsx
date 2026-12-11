@@ -1,10 +1,20 @@
+import { useMemo } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
-import type { AclRule, Device, DeviceInterface, StaticRoute } from '../engine/types';
+import type { AclRule, Device, DeviceInterface, StaticRoute, Topology } from '../engine/types';
+import { inspectRoutingTable, isPrivateIpv4 } from '../engine/simulator';
 
 interface Props {
   device: Device | null;
+  /** 当前画布拓扑：用于实时计算所选路由器的路由表（随断线 / OSPF / 静态路由修改刷新） */
+  topology?: Topology;
   onChange: (next: Device) => void;
 }
+
+const ROUTE_BADGE: Record<'C' | 'S' | 'O', string> = {
+  C: 'bg-ok-soft text-ok-deep',
+  S: 'bg-brand-soft text-brand',
+  O: 'border border-line bg-canvas text-ink-muted',
+};
 
 function Field({ label, value, onChange, mono = true }: { label: string; value: string; onChange: (v: string) => void; mono?: boolean }) {
   return (
@@ -19,7 +29,13 @@ function Field({ label, value, onChange, mono = true }: { label: string; value: 
   );
 }
 
-export default function ConfigPanel({ device, onChange }: Props) {
+export default function ConfigPanel({ device, topology, onChange }: Props) {
+  // 实时路由表：随画布断线 / 恢复、OSPF 开关与静态路由修改自动重算
+  const routeRows = useMemo(
+    () => (topology && device?.type === 'router' ? inspectRoutingTable(topology, device.id) : []),
+    [topology, device?.id, device?.type],
+  );
+
   if (!device) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center text-xs text-ink-faint">
@@ -96,6 +112,52 @@ export default function ConfigPanel({ device, onChange }: Props) {
   return (
     <div className="h-full space-y-3 overflow-y-auto p-2.5 text-xs">
       <Field label="设备名" value={device.name} onChange={(v) => update({ name: v })} mono={false} />
+
+      {device.type === 'router' && topology && (
+        <div>
+          <div className="mb-1 flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">实时路由表 (RIB)</span>
+            <span className="font-mono text-[10px] tabular-nums text-ink-faint">{routeRows.length} 条</span>
+          </div>
+          <div className="overflow-hidden rounded border border-line bg-white">
+            <table className="w-full table-fixed border-collapse font-mono text-[10px] tabular-nums">
+              <thead>
+                <tr className="border-b border-line bg-canvas text-ink-faint">
+                  <th className="w-7 px-1 py-1 text-left font-semibold">协议</th>
+                  <th className="px-1 py-1 text-left font-semibold">目标网段</th>
+                  <th className="px-1 py-1 text-left font-semibold">下一跳</th>
+                  <th className="w-11 px-1 py-1 text-right font-semibold">Metric</th>
+                </tr>
+              </thead>
+              <tbody>
+                {routeRows.map((row, idx) => (
+                  <tr
+                    key={`${row.protocol}-${row.destination}-${idx}`}
+                    className="border-b border-line last:border-b-0"
+                    title={row.outInterface ? `出接口 ${row.outInterface}` : undefined}
+                  >
+                    <td className="px-1 py-1">
+                      <span className={`inline-block rounded px-1 font-semibold ${ROUTE_BADGE[row.code]}`}>
+                        {row.code}
+                      </span>
+                    </td>
+                    <td className="truncate px-1 py-1 text-ink">{row.destination}</td>
+                    <td className="truncate px-1 py-1 text-ink-muted">{row.nextHop ?? '直连'}</td>
+                    <td className="px-1 py-1 text-right text-ink-muted">{row.metric}</td>
+                  </tr>
+                ))}
+                {routeRows.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="px-1 py-2 text-center text-ink-faint">
+                      暂无路由表项
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       <div>
         <div className="mb-1 flex items-center justify-between">
@@ -192,6 +254,49 @@ export default function ConfigPanel({ device, onChange }: Props) {
             />
             启用 OSPF（区域 0）
           </label>
+
+          <div className="rounded border border-line bg-white p-1.5">
+            <label className="flex items-center gap-1.5 text-[11px] text-ink">
+              <input
+                type="checkbox"
+                checked={!!device.natOutbound}
+                onChange={(e) => {
+                  if (!e.target.checked) {
+                    update({ natOutbound: undefined });
+                    return;
+                  }
+                  // 默认选公网侧接口作为出口
+                  const egress =
+                    device.interfaces.find((iface) => iface.ip && !isPrivateIpv4(iface.ip)) ??
+                    device.interfaces.find((iface) => iface.ip);
+                  update({ natOutbound: { egressInterface: egress?.name ?? 'G0/0/1' } });
+                }}
+              />
+              出口 NAT (Easy IP)
+            </label>
+            {device.natOutbound && (
+              <label className="mt-1 block">
+                <span className="mb-0.5 block text-[10px] text-ink-faint">出接口（公网侧）</span>
+                <select
+                  value={device.natOutbound.egressInterface}
+                  onChange={(e) =>
+                    update({
+                      natOutbound: { ...device.natOutbound!, egressInterface: e.target.value },
+                    })
+                  }
+                  className="w-full rounded border border-line bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums text-ink focus:border-brand focus:outline-none"
+                >
+                  {device.interfaces
+                    .filter((iface) => iface.ip)
+                    .map((iface) => (
+                      <option key={iface.name} value={iface.name}>
+                        {iface.name} · {iface.ip}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            )}
+          </div>
         </>
       )}
 

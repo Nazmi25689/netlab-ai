@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Copy, Check, FileDown, Printer, Link2, Upload } from 'lucide-react';
 import type { PingResult, Topology } from '../engine/types';
 import { exportCli, validateTopology } from '../engine/cliExporter';
@@ -17,10 +17,14 @@ interface Props {
   dstIp?: string;
   /** 导入拓扑 JSON 后回调给主画布 */
   onImportTopology?: (payload: SharePayload) => void;
+  /** 「30 秒体验」导览用：自动依次轮播 华为 / 思科 / A4 报告 / URL 分享 四个 Tab */
+  autoCycleTabs?: boolean;
   onClose: () => void;
 }
 
 type Tab = 'huawei' | 'cisco' | 'report' | 'share';
+
+const TAB_ORDER: Tab[] = ['huawei', 'cisco', 'report', 'share'];
 
 export default function CliExportModal({
   topology,
@@ -30,6 +34,7 @@ export default function CliExportModal({
   srcDeviceId,
   dstIp,
   onImportTopology,
+  autoCycleTabs,
   onClose,
 }: Props) {
   const [tab, setTab] = useState<Tab>('huawei');
@@ -38,6 +43,18 @@ export default function CliExportModal({
   const [shareCopied, setShareCopied] = useState(false);
   const [shareMessage, setShareMessage] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // 导览模式：每 2.2 秒切到下一个 Tab，停在最后一个
+  useEffect(() => {
+    if (!autoCycleTabs) return;
+    const timer = window.setInterval(() => {
+      setTab((prev) => {
+        const idx = TAB_ORDER.indexOf(prev);
+        return idx >= 0 && idx < TAB_ORDER.length - 1 ? TAB_ORDER[idx + 1] : prev;
+      });
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [autoCycleTabs]);
 
   const huaweiCode = useMemo(() => exportCli(topology, 'huawei'), [topology]);
   const ciscoCode = useMemo(() => exportCli(topology, 'cisco'), [topology]);

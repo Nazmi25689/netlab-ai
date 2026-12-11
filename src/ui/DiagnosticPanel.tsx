@@ -80,6 +80,15 @@ function PacketDecodeCard({ snapshot }: { snapshot?: PacketSnapshot }) {
           <div>ttl {snapshot.ttl}</div>
         </DecodeLayer>
 
+        {snapshot.natTranslated && (
+          <DecodeLayer title="NAT" highlight>
+            <div>
+              NAT ({snapshot.natTranslated.direction.toUpperCase()}): {snapshot.natTranslated.fromIp} →{' '}
+              {snapshot.natTranslated.toIp}
+            </div>
+          </DecodeLayer>
+        )}
+
         <DecodeLayer title="ICMP / L4">
           <div>{l4}</div>
         </DecodeLayer>

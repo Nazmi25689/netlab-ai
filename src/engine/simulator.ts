@@ -5,12 +5,13 @@ import type {
   PacketProtocol,
   PacketSnapshot,
   PingResult,
+  RouteTableRow,
   StaticRoute,
   Topology,
   TraceStep,
   VlanAction,
 } from './types';
-import { interfaceCidr, ipInCidr, isIpv4, maskToPrefix, normalizeCidr, prefixToMask } from './ip';
+import { interfaceCidr, intToIp, ipInCidr, isIpv4, maskToPrefix, normalizeCidr, prefixToMask } from './ip';
 
 const MAX_HOPS = 32;
 const DEFAULT_TTL = 64;
@@ -52,6 +53,8 @@ interface RoutingEntry {
   interfaceName?: string;
   source: 'connected' | 'static' | 'ospf';
   metric: number;
+  /** OSPF 路由的跳数开销（Dijkstra 距离），仅用于 RIB 展示 */
+  ospfCost?: number;
 }
 
 interface SimContext {
@@ -66,6 +69,15 @@ interface DirectionResult {
   steps: TraceStep[];
   delivered: boolean;
   failure?: TraceStep;
+  /** 本方向若发生了出口 NAT（snat），记录会话映射，供回程做 dnat 还原 */
+  natMapping?: NatMapping;
+}
+
+/** 出口 NAT 会话映射：公网出口 IP ↔ 内网原主机 IP */
+interface NatMapping {
+  deviceId: string;
+  publicIp: string;
+  privateIp: string;
 }
 
 interface AclVerdict {
@@ -100,6 +112,8 @@ interface FrameState {
   dstMac: string;
   vlanTag?: number;
   vlanAction: VlanAction;
+  /** 仅在发生 NAT 转换的那一跳置位 */
+  natTranslated?: PacketSnapshot['natTranslated'];
 }
 
 const PROTOCOL_LABEL: Record<LiveProtocol, string> = {
@@ -151,7 +165,33 @@ function frameSnapshot(frame: FrameState): PacketSnapshot {
           : 'Type 0 (Echo Reply)'
         : undefined,
     dstPort: frame.protocol === 'icmp' ? undefined : frame.dstPort,
+    natTranslated: frame.natTranslated,
   };
+}
+
+/** RFC 1918 私网地址判定：10.0.0.0/8、172.16.0.0/12、192.168.0.0/16 */
+export function isPrivateIpv4(ip: string): boolean {
+  if (!isIpv4(ip)) return false;
+  const [a, b] = ip.trim().split('.').map(Number);
+  if (a === 10) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
+/** 宽松的 CIDR 包含判断：非法 CIDR 一律返回 false，不抛异常 */
+function cidrContains(ip: string, cidr: string): boolean {
+  try {
+    return ipInCidr(ip, cidr);
+  } catch {
+    return false;
+  }
+}
+
+/** 由前缀长度推反掩码（通配符掩码），用于生成可直接抄的 ACL 命令 */
+function wildcardOf(prefix: number): string {
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return intToIp((~mask) >>> 0);
 }
 
 /** 这一跳出方向时，线上帧带不带 802.1Q 标签 */
@@ -417,6 +457,7 @@ function ospfEntries(ctx: SimContext, router: Device): RoutingEntry[] {
         interfaceName: hop.localInterface,
         source: 'ospf',
         metric: 20 + distance * 10,
+        ospfCost: distance,
       });
     }
   }
@@ -452,6 +493,41 @@ function getRoutingTable(ctx: SimContext, device: Device): RoutingEntry[] {
 
   ctx.routeCache.set(device.id, entries);
   return entries;
+}
+
+const ROUTE_CODE: Record<RoutingEntry['source'], RouteTableRow['code']> = {
+  connected: 'C',
+  static: 'S',
+  ospf: 'O',
+};
+
+const ROUTE_ORDER: Record<RoutingEntry['source'], number> = { connected: 0, static: 1, ospf: 2 };
+
+/**
+ * 实时路由表（RIB）透视：返回指定设备当前生效的完整路由表。
+ * 纯函数，随链路断线 / OSPF 开关 / 静态路由修改实时重算。
+ */
+export function inspectRoutingTable(topology: Topology, deviceId: string): RouteTableRow[] {
+  const ctx = buildContext(topology);
+  const device = ctx.deviceMap.get(deviceId);
+  if (!device) return [];
+
+  return getRoutingTable(ctx, device)
+    .map((entry) => ({
+      protocol: entry.source,
+      code: ROUTE_CODE[entry.source],
+      destination: entry.destination,
+      nextHop: entry.nextHop,
+      outInterface: entry.interfaceName,
+      // OSPF 展示跳数开销，其余取路由自身 metric
+      metric: entry.source === 'ospf' ? (entry.ospfCost ?? entry.metric) : entry.metric,
+    }))
+    .sort(
+      (a, b) =>
+        ROUTE_ORDER[a.protocol] - ROUTE_ORDER[b.protocol] ||
+        Number(b.destination.split('/')[1]) - Number(a.destination.split('/')[1]) ||
+        a.destination.localeCompare(b.destination),
+    );
 }
 
 function lookupRoute(table: RoutingEntry[], dstIp: string): RoutingEntry | undefined {
@@ -839,13 +915,17 @@ interface TraceOptions {
   protocol: LiveProtocol;
   dstPort?: number;
   direction: 'forward' | 'return';
+  /** 回程专用：去程建立的 NAT 会话映射，回到出口路由器时做 dnat 还原 */
+  natMapping?: NatMapping;
 }
 
 function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult {
   const steps: TraceStep[] = [];
+  /** 目的地址可被 NAT 改写（回程 dnat），因此用可变副本参与后续查表 */
+  let dstIp = options.dstIp;
   const packet: Packet = {
     srcIp: options.srcIp,
-    dstIp: options.dstIp,
+    dstIp,
     protocol: options.protocol,
     dstPort: options.dstPort,
   };
@@ -854,15 +934,20 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
   const startIface = [...(ctx.deviceMap.get(options.startDeviceId)?.interfaces ?? [])].sort(sortByName)[0];
   const frame: FrameState = {
     srcIp: options.srcIp,
-    dstIp: options.dstIp,
+    dstIp,
     protocol: options.protocol,
     dstPort: options.dstPort,
     direction: options.direction,
     ttl: DEFAULT_TTL,
     srcMac: virtualMac(options.startDeviceId, startIface?.name ?? 'G0/0/1'),
-    dstMac: virtualMac('unresolved', options.dstIp),
+    dstMac: virtualMac('unresolved', dstIp),
     vlanAction: 'untagged',
   };
+
+  /** 本方向去程若发生 snat，记录会话映射供回程 dnat 使用 */
+  let natMapping: NatMapping | undefined;
+  /** 本跳待记录的 NAT 转换（只属于发生转换的那一跳） */
+  let pendingNat: PacketSnapshot['natTranslated'] | undefined;
 
   /** 压入一跳，并冻结此刻线上帧的报文头快照 */
   const push = (step: TraceStep) => {
@@ -874,7 +959,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
     steps.forEach((step, index) => {
       step.hopIndex = index + 1;
     });
-    return { steps, delivered, failure };
+    return { steps, delivered, failure, natMapping };
   };
 
   const startDevice = findDevice(ctx, options.startDeviceId);
@@ -916,7 +1001,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
           layer: 'L3',
           status: 'drop',
           humanSummary: `${device.name} 不是路由器，无法继续三层转发这个数据包。`,
-          techDetail: `目的 IP ${options.dstIp} 仍需三层转发，但当前设备 type=${device.type}，缺少路由能力。`,
+          techDetail: `目的 IP ${dstIp} 仍需三层转发，但当前设备 type=${device.type}，缺少路由能力。`,
         });
         push(drop);
         return finish(false, drop);
@@ -926,7 +1011,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       if (!resolution.iface) {
         const isMissing = resolution.error === 'missing-subinterface';
         const suggestedName = `${inPort ?? 'G0/0/0'}.${inVlan ?? 1}`;
-        const gatewayIp = arrivalTargetIp ?? options.dstIp;
+        const gatewayIp = arrivalTargetIp ?? dstIp;
         const gatewayMask = arrivalMask ?? '255.255.255.0';
         const drop = makeStep({
           direction: options.direction,
@@ -991,13 +1076,27 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       }
     }
 
+    // 回程 dnat：命中出口路由器上的 NAT 会话表，把公网目的地址还原成内网原主机地址
+    if (
+      !isOrigin &&
+      options.natMapping &&
+      device.id === options.natMapping.deviceId &&
+      dstIp === options.natMapping.publicIp
+    ) {
+      const fromIp = dstIp;
+      dstIp = options.natMapping.privateIp;
+      packet.dstIp = dstIp;
+      frame.dstIp = dstIp;
+      pendingNat = { fromIp, toIp: dstIp, direction: 'dnat' };
+    }
+
     const table = getRoutingTable(ctx, device);
-    const route = lookupRoute(table, options.dstIp);
+    const route = lookupRoute(table, dstIp);
 
     if (!route) {
-      const dstOwner = findOwnerOfIp(ctx, options.dstIp);
+      const dstOwner = findOwnerOfIp(ctx, dstIp);
       const missingNetwork = interfaceCidr(
-        options.dstIp,
+        dstIp,
         dstOwner?.iface.mask ?? options.srcMask ?? '255.255.255.0',
       );
       const gateway =
@@ -1014,9 +1113,9 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
         layer: 'L3',
         status: 'drop',
         humanSummary: isHost
-          ? `${device.name} 不知道该把${options.direction === 'forward' ? '发往' : '回给'} ${options.dstIp} 的包交给谁：它没有配置默认网关，路由表里也没有这个网段。`
-          : `${device.name} 的路由表里找不到去往 ${options.dstIp} 的路由，也没有默认路由兜底，只能把包丢掉。`,
-        techDetail: `目的地址 ${options.dstIp} 在 ${device.name} 的路由表中无匹配项（connected/static/ospf 全部未命中），且无 0.0.0.0/0 默认路由。`,
+          ? `${device.name} 不知道该把${options.direction === 'forward' ? '发往' : '回给'} ${dstIp} 的包交给谁：它没有配置默认网关，路由表里也没有这个网段。`
+          : `${device.name} 的路由表里找不到去往 ${dstIp} 的路由，也没有默认路由兜底，只能把包丢掉。`,
+        techDetail: `目的地址 ${dstIp} 在 ${device.name} 的路由表中无匹配项（connected/static/ospf 全部未命中），且无 0.0.0.0/0 默认路由。`,
         fixSuggestion: isHost
           ? {
               kind: 'add-gateway',
@@ -1042,7 +1141,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
     }
 
     const isDirect = route.source === 'connected';
-    const nextTargetIp = isDirect ? options.dstIp : route.nextHop;
+    const nextTargetIp = isDirect ? dstIp : route.nextHop;
 
     if (!nextTargetIp) {
       const drop = makeStep({
@@ -1083,6 +1182,55 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       });
       push(drop);
       return finish(false, drop);
+    }
+
+    // 出口 NAT（Easy IP / PAT）：仅当「私网源 → 公网目的」且出接口本身位于公网侧时才触发
+    const egressIp = egressIface.ip;
+    if (
+      device.type === 'router' &&
+      isPrivateIpv4(packet.srcIp) &&
+      !isPrivateIpv4(dstIp) &&
+      egressIp !== undefined &&
+      !isPrivateIpv4(egressIp)
+    ) {
+      const nat = device.natOutbound;
+      const matchesEgress =
+        nat !== undefined &&
+        (nat.egressInterface === egressIface.name || nat.egressInterface === macPortOf(egressIface));
+      const matchesAcl = nat?.aclSrcCidr === undefined || cidrContains(packet.srcIp, nat.aclSrcCidr);
+
+      if (!nat || !matchesEgress || !matchesAcl) {
+        const aclSrcCidr = interfaceCidr(packet.srcIp, options.srcMask);
+        const [srcNet, srcPrefix] = aclSrcCidr.split('/');
+        const srcWildcard = wildcardOf(Number(srcPrefix));
+        const drop = makeStep({
+          direction: options.direction,
+          deviceId: device.id,
+          deviceName: device.name,
+          inPort,
+          outPort: egressIface.name,
+          layer: 'L3',
+          status: 'drop',
+          humanSummary: `${device.name} 要把内网私网地址 ${packet.srcIp} 的数据包送到公网 ${dstIp}，但它没有开启出口 NAT：公网上的路由器不认识私网 IP，这个包被直接丢掉。`,
+          techDetail: `源 ${packet.srcIp} 属于 RFC1918 私网网段，目的 ${dstIp} 为公网地址；出口 ${egressIface.name}（${egressIp}）未配置 nat outbound（Easy IP / PAT），私网源地址无法在公网回程路由。`,
+          fixSuggestion: {
+            kind: 'enable-nat',
+            deviceId: device.id,
+            interfaceName: egressIface.name,
+            title: `在 ${device.name} 的出口 ${egressIface.name} 开启 NAT（Easy IP）`,
+            description: `华为：acl number 2000 / rule 5 permit source ${srcNet} ${srcWildcard} / interface ${egressIface.name} / nat outbound 2000\n思科：access-list 1 permit ${srcNet} ${srcWildcard} / 内网口 ip nat inside / interface ${egressIface.name} / ip nat outside / ip nat inside source list 1 interface ${egressIface.name} overload`,
+            patch: { egressInterface: egressIface.name, aclSrcCidr },
+          },
+        });
+        push(drop);
+        return finish(false, drop);
+      }
+
+      const fromIp = packet.srcIp;
+      packet.srcIp = egressIp;
+      frame.srcIp = egressIp;
+      pendingNat = { fromIp, toIp: egressIp, direction: 'snat' };
+      natMapping = { deviceId: device.id, publicIp: egressIp, privateIp: fromIp };
     }
 
     const outboundVerdict = evaluateAcl(device, egressIface, false, packet);
@@ -1147,7 +1295,11 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       nextTargetIp,
       ownerName: owner.device.name,
     });
+    // NAT 转换只属于发生转换的这一跳
+    if (pendingNat) frame.natTranslated = pendingNat;
     push(sourceStep);
+    frame.natTranslated = undefined;
+    pendingNat = undefined;
 
     const walk = walkLayer2(
       ctx,
@@ -1166,7 +1318,13 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       return finish(false, walk.drop ?? steps[steps.length - 1]);
     }
 
-    if (isDirect) {
+    // 回程目的地址是出口路由器自己的公网 IP：不能当终点交付，要继续走下一跳做 dnat 还原
+    const isNatReturnTarget =
+      options.natMapping !== undefined &&
+      owner.device.id === options.natMapping.deviceId &&
+      dstIp === options.natMapping.publicIp;
+
+    if (isDirect && !isNatReturnTarget) {
       const deliver = makeStep({
         direction: options.direction,
         deviceId: owner.device.id,
@@ -1177,9 +1335,9 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
         status: 'delivered',
         humanSummary:
           options.direction === 'forward'
-            ? `${owner.device.name} 收到了 ${options.srcIp} 发来的 Ping 请求，并原路回送应答。`
+            ? `${owner.device.name} 收到了 ${packet.srcIp} 发来的 Ping 请求，并原路回送应答。`
             : `${owner.device.name} 收到了回程的 Ping 应答，整条链路双向连通。`,
-        techDetail: `${formatPacket(packet)}；目的 IP ${options.dstIp} 命中 ${owner.device.name} 接口 ${owner.iface.name}；ICMP Echo 处理完成。`,
+        techDetail: `${formatPacket(packet)}；目的 IP ${dstIp} 命中 ${owner.device.name} 接口 ${owner.iface.name}；ICMP Echo 处理完成。`,
       });
       push(deliver);
       return finish(true);
@@ -1486,10 +1644,12 @@ export function simulatePing(
     startDeviceId: owner.device.id,
     srcIp: dstIp,
     srcMask: owner.iface.mask,
-    dstIp: srcIface.ip,
+    // 去程若做了出口 NAT，回程目的地址是出口路由器的公网 IP，回到出口路由器后再 dnat 还原成内网主机
+    dstIp: forward.natMapping?.publicIp ?? srcIface.ip,
     protocol: liveProtocol,
     dstPort,
     direction: 'return',
+    natMapping: forward.natMapping,
   });
 
   const steps = [...forward.steps, ...back.steps];

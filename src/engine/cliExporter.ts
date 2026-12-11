@@ -78,6 +78,45 @@ function interfaceAclRefs(iface: DeviceInterface): string[] {
   return refs;
 }
 
+/** 出口 NAT（Easy IP / PAT）使用的 ACL 号：华为基础 ACL 2000、思科标准 ACL 1 */
+const HUAWEI_NAT_ACL = 2000;
+const CISCO_NAT_ACL = 1;
+
+/** 该接口是否为出口 NAT 的出接口（子接口按物理父口匹配） */
+function isNatEgress(device: Device, iface: DeviceInterface): boolean {
+  const nat = device.natOutbound;
+  if (!nat) return false;
+  return nat.egressInterface === iface.name || nat.egressInterface === (iface.parentInterface ?? iface.name);
+}
+
+/** NAT 允许转换的内网源网段；缺省表示 any */
+function natAclSource(device: Device): { ip: string; wildcard: string } | null {
+  const cidr = device.natOutbound?.aclSrcCidr;
+  if (!cidr) return null;
+  return cidrParts(cidr);
+}
+
+/**
+ * 思科 ACL 号映射：华为扩展 ACL 号段（>= 2000，如 3000）映射到思科合法扩展号段 100-199。
+ * 1-99 视为思科标准 ACL，原样保留。
+ */
+function ciscoAclNumber(aclId: string, fallback: number): number {
+  const parsed = Number(aclId.replace(/\D/g, ''));
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  if (parsed >= 2000) return 100 + ((parsed - 2000) % 100);
+  if (parsed >= 1 && parsed <= 199) return parsed;
+  return fallback;
+}
+
+/** 同一台设备上 aclId → 思科 ACL 号，保证定义与接口引用一致 */
+function ciscoAclNumberMap(device: Device): Map<string, number> {
+  const map = new Map<string, number>();
+  aclGroups(device).forEach((group, index) => {
+    map.set(group.aclId, ciscoAclNumber(group.aclId, 100 + (index % 100)));
+  });
+  return map;
+}
+
 function huaweiDevice(device: Device): string[] {
   const lines: string[] = [];
   lines.push(`# --- ${device.name} · ${TYPE_LABEL[device.type]} (${device.id}) ---`);
@@ -114,6 +153,7 @@ function huaweiDevice(device: Device): string[] {
         const [direction, aclId] = ref.split(':');
         lines.push(` traffic-filter ${direction} acl ${numericAclId(aclId, 3000)}`);
       }
+      if (isNatEgress(device, iface)) lines.push(` nat outbound ${HUAWEI_NAT_ACL}`);
       lines.push('#');
       continue;
     }
@@ -145,6 +185,7 @@ function huaweiDevice(device: Device): string[] {
       const [direction, aclId] = ref.split(':');
       lines.push(` traffic-filter ${direction} acl ${numericAclId(aclId, 3000)}`);
     }
+    if (isNatEgress(device, iface)) lines.push(` nat outbound ${HUAWEI_NAT_ACL}`);
     lines.push('#');
   }
 
@@ -160,6 +201,14 @@ function huaweiDevice(device: Device): string[] {
         ` rule ${ruleNumber(rule, index)} ${rule.action} ${protocol} source ${src.ip} ${src.wildcard} destination ${dst.ip} ${dst.wildcard}${port}`,
       );
     });
+    lines.push('#');
+  }
+
+  // 出口 NAT（Easy IP）：基础 ACL 2000 定义可转换的内网源网段，配合接口下的 nat outbound
+  if (device.natOutbound) {
+    const natSrc = natAclSource(device);
+    lines.push(`acl number ${HUAWEI_NAT_ACL}`);
+    lines.push(natSrc ? ` rule 5 permit source ${natSrc.ip} ${natSrc.wildcard}` : ' rule 5 permit source any');
     lines.push('#');
   }
 
@@ -208,6 +257,9 @@ function ciscoDevice(device: Device): string[] {
     if (collectSwitchVlans(device).length > 0) lines.push('!');
   }
 
+  const aclNumbers = ciscoAclNumberMap(device);
+  const aclNumberOf = (aclId: string, fallback: number) => aclNumbers.get(aclId) ?? ciscoAclNumber(aclId, fallback);
+
   for (const iface of [...device.interfaces].sort((a, b) => a.name.localeCompare(b.name))) {
     const port = expandPortName(iface.name);
 
@@ -220,8 +272,11 @@ function ciscoDevice(device: Device): string[] {
       for (const ref of interfaceAclRefs(iface)) {
         const [direction, aclId] = ref.split(':');
         lines.push(
-          ` ip access-group ${numericAclId(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
+          ` ip access-group ${aclNumberOf(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
         );
+      }
+      if (device.natOutbound && iface.ip) {
+        lines.push(` ip nat ${isNatEgress(device, iface) ? 'outside' : 'inside'}`);
       }
       lines.push('!');
       continue;
@@ -244,27 +299,33 @@ function ciscoDevice(device: Device): string[] {
       for (const ref of interfaceAclRefs(iface)) {
         const [direction, aclId] = ref.split(':');
         lines.push(
-          ` ip access-group ${numericAclId(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
+          ` ip access-group ${aclNumberOf(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
         );
       }
       lines.push('!');
       continue;
     }
 
-    if (!iface.ip) continue;
+    // 路由器物理口：即使没配 IP（如单臂路由的物理父口）也要显式 no shutdown
     lines.push(`interface ${port}`);
-    lines.push(` ip address ${iface.ip} ${prefixToMask(maskToPrefix(iface.mask))}`);
-    for (const ref of interfaceAclRefs(iface)) {
-      const [direction, aclId] = ref.split(':');
-      lines.push(
-        ` ip access-group ${numericAclId(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
-      );
+    if (iface.ip) {
+      lines.push(` ip address ${iface.ip} ${prefixToMask(maskToPrefix(iface.mask))}`);
+      for (const ref of interfaceAclRefs(iface)) {
+        const [direction, aclId] = ref.split(':');
+        lines.push(
+          ` ip access-group ${aclNumberOf(aclId, 100)} ${direction === 'inbound' ? 'in' : 'out'}`,
+        );
+      }
+      if (device.natOutbound) {
+        lines.push(` ip nat ${isNatEgress(device, iface) ? 'outside' : 'inside'}`);
+      }
     }
+    lines.push(' no shutdown');
     lines.push('!');
   }
 
   for (const [groupIndex, group] of aclGroups(device).entries()) {
-    const aclNumber = numericAclId(group.aclId, 100 + groupIndex);
+    const aclNumber = aclNumbers.get(group.aclId) ?? ciscoAclNumber(group.aclId, 100 + groupIndex);
     for (const rule of group.rules) {
       const src = cidrParts(rule.srcCidr);
       const dst = cidrParts(rule.dstCidr);
@@ -292,6 +353,20 @@ function ciscoDevice(device: Device): string[] {
       ).split('/');
       lines.push(` network ${network} ${wildcard(prefix)} area 0`);
     }
+    lines.push('!');
+  }
+
+  // 出口 NAT（PAT / overload）：标准 ACL 1 定义可转换的内网源网段
+  if (device.natOutbound) {
+    const natSrc = natAclSource(device);
+    lines.push(
+      natSrc
+        ? `access-list ${CISCO_NAT_ACL} permit ${natSrc.ip} ${natSrc.wildcard}`
+        : `access-list ${CISCO_NAT_ACL} permit any`,
+    );
+    lines.push(
+      `ip nat inside source list ${CISCO_NAT_ACL} interface ${expandPortName(device.natOutbound.egressInterface)} overload`,
+    );
     lines.push('!');
   }
 
