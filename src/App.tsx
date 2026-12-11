@@ -10,6 +10,7 @@ import {
   type Connection,
   type Edge,
   type Node,
+  type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square } from 'lucide-react';
@@ -100,6 +101,8 @@ export default function App() {
   const [aiLabAutoRun, setAiLabAutoRun] = useState(false);
   // 诊断动画定时器（runDiagnosis 专属）
   const diagTimersRef = useRef<number[]>([]);
+  // React Flow 实例（新增设备后自动 fitView）
+  const rfInstanceRef = useRef<ReactFlowInstance | null>(null);
   // 30 秒导览定时器（startTour 专属，绝不能被诊断动画误清）
   const tourTimersRef = useRef<number[]>([]);
   // 供定时器回调读取最新场景 id
@@ -225,6 +228,8 @@ export default function App() {
         setPlayingIndex(-1);
         setAnim((prev) => ({ ...prev, packets: {} }));
         setConclusionRevealed(true);
+        // 手机端：动画播完、结论揭晓时自动展开诊断面板，让用户紧接着看到结论与一键修复
+        if (isMobile) setMobilePanel('right');
         // 闯关场景：修复后 Ping 通则授予通关徽章
         if (r.success) {
           setCleared((prev) => {
@@ -237,7 +242,7 @@ export default function App() {
       }, 600 * (r.steps.length + 1));
       diagTimersRef.current.push(endT);
     },
-    [clearDiagTimers],
+    [clearDiagTimers, isMobile],
   );
 
   // 一键修复并重测
@@ -249,10 +254,11 @@ export default function App() {
       const next = applyFix(topology, step.fixSuggestion);
       setTopology(next);
       // 等拓扑更新完再重测
-      setTimeout(() => {
+      const t = window.setTimeout(() => {
         runDiagnosis(next, srcDeviceId, dstIp);
         setApplying(false);
       }, 50);
+      diagTimersRef.current.push(t);
     },
     [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers],
   );
@@ -297,6 +303,8 @@ export default function App() {
     const maxY = topology.devices.reduce((acc, d) => Math.max(acc, d.position.y), 0);
     const device = makeDevice(type, maxY);
     setTopology((prev) => ({ ...prev, devices: [...prev.devices, device] }));
+    // 等新节点写入画布后自动缩放视野，避免其掉出可视区
+    window.setTimeout(() => rfInstanceRef.current?.fitView({ padding: 0.18 }), 0);
   };
 
   // 拉线连接
@@ -547,7 +555,7 @@ export default function App() {
         )}
 
         {/* 左侧栏 */}
-        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'h-[40vh] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 border-r p-3'}`}>
+        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 border-r p-3'}`}>
           <div>
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">添加设备</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -605,7 +613,7 @@ export default function App() {
         </aside>
 
         {/* 中间画布 */}
-        <main className="relative flex-1 overflow-hidden">
+        <main className={`relative flex-1 overflow-hidden ${isMobile ? 'min-h-[40vh]' : ''}`}>
           <ReactFlow
             nodes={nodes as unknown as Node[]}
             edges={edges}
@@ -615,6 +623,7 @@ export default function App() {
             onNodeClick={onNodeClick as unknown as Parameters<typeof ReactFlow>[0]['onNodeClick']}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
+            onInit={(inst) => { rfInstanceRef.current = inst; }}
             fitView
             fitViewOptions={{ padding: 0.18 }}
             proOptions={{ hideAttribution: true }}
@@ -625,7 +634,7 @@ export default function App() {
         </main>
 
         {/* 右侧面板 */}
-        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'h-[40vh] w-full border-t' : 'w-[340px] shrink-0 border-l'}`}>
+        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full border-t' : 'w-[340px] shrink-0 border-l'}`}>
           <div className="flex border-b border-line">
             <button
               onClick={() => setRightTab('diag')}
