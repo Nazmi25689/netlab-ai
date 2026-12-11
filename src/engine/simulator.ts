@@ -864,7 +864,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
         layer: 'L3',
         status: 'drop',
         humanSummary: isHost
-          ? `${device.name} 不知道该把回给 ${options.dstIp} 的包交给谁：它没有配置默认网关，路由表里也没有这个网段。`
+          ? `${device.name} 不知道该把${options.direction === 'forward' ? '发往' : '回给'} ${options.dstIp} 的包交给谁：它没有配置默认网关，路由表里也没有这个网段。`
           : `${device.name} 的路由表里找不到去往 ${options.dstIp} 的路由，也没有默认路由兜底，只能把包丢掉。`,
         techDetail: `目的地址 ${options.dstIp} 在 ${device.name} 的路由表中无匹配项（connected/static/ospf 全部未命中），且无 0.0.0.0/0 默认路由。`,
         fixSuggestion: isHost

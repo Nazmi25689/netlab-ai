@@ -90,10 +90,10 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
             <button
               onClick={() => onApplyFix(failure)}
               disabled={applying}
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded bg-brand px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
             >
-              <Zap size={12} />
-              {applying ? '修复并重测中…' : `一键修复：${failure.fixSuggestion.title}`}
+              <Zap size={13} className="shrink-0" />
+              <span className="text-balance">{applying ? '修复并重测中…' : `一键修复：${failure.fixSuggestion.title}`}</span>
             </button>
           )}
         </div>

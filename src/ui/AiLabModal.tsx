@@ -41,6 +41,7 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
   const [caption, setCaption] = useState('');
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const advancedRef = useRef<HTMLDivElement | null>(null);
 
   // ---------- 真视觉大模型 ----------
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -99,6 +100,13 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
     runPipeline(sample.extracted, sample.srcDeviceId, sample.dstIp, sample.title, sample.visionNote);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunOnOpen, runPipeline]);
+
+  // 展开高级配置时自动滚动到可视区域
+  useEffect(() => {
+    if (showAdvanced) {
+      advancedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [showAdvanced]);
 
   // ---------- 图片读取 ----------
   const readFileAsDataUrl = useCallback((file: File) => {
@@ -392,7 +400,7 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
           )}
 
           {/* ---------- 可选自由大模型模式 ---------- */}
-          <div className="rounded-md border border-line bg-white">
+          <div ref={advancedRef} className="rounded-md border border-line bg-white">
             <button
               onClick={() => setShowAdvanced(!showAdvanced)}
               className="flex w-full items-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold text-ink-muted"

@@ -79,6 +79,11 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showCli, setShowCli] = useState(false);
   const [showAiLab, setShowAiLab] = useState(false);
+  // 窄屏（<1024px）响应式：侧栏改为可折叠，画布始终可见
+  const [isMobile, setIsMobile] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
+  );
+  const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
   // 结论是否已揭晓：动画播放完毕前为 false，避免提前剧透
   const [conclusionRevealed, setConclusionRevealed] = useState(false);
   // 当前诊断的源目（自由选点 Ping）
@@ -142,6 +147,15 @@ export default function App() {
       }),
     );
   }, [anim, setEdges]);
+
+  // 监听视口宽度，驱动窄屏响应式布局
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
 
   const clearDiagTimers = useCallback(() => {
     diagTimersRef.current.forEach((t) => window.clearTimeout(t));
@@ -419,7 +433,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col bg-canvas text-ink">
       {/* 顶部栏 */}
-      <header className="flex h-12 items-center gap-2 border-b border-line bg-surface px-3 shadow-xs">
+      <header className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-surface px-3 py-2 shadow-xs">
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex h-6 w-6 items-center justify-center rounded bg-brand text-white">
             <Network size={14} />
@@ -456,43 +470,43 @@ export default function App() {
           </span>
         )}
 
-        <div className="ml-auto flex items-center gap-1.5 shrink-0">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {tourActive ? (
             <button
               onClick={stopTour}
-              className="flex items-center gap-1.5 rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-xs font-semibold text-danger-deep hover:bg-danger hover:text-white"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded border border-danger bg-danger-soft px-2.5 py-1.5 text-xs font-semibold text-danger-deep hover:bg-danger hover:text-white"
             >
               <Square size={12} /> 停止 / 接管
             </button>
           ) : (
             <button
               onClick={startTour}
-              className="flex items-center gap-1.5 rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
             >
               <Clapperboard size={12} /> 30 秒体验
             </button>
           )}
           <button
             onClick={() => { setAiLabAutoRun(false); setShowAiLab(true); }}
-            className="flex items-center gap-1.5 rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
           >
             <Sparkles size={12} /> AI 建网验真
           </button>
           <button
             onClick={() => runDiagnosis(topology, srcDeviceId, dstIp)}
-            className="flex items-center gap-1.5 rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover"
           >
             <Play size={12} /> 发包诊断
           </button>
           <button
             onClick={handleReset}
-            className="flex items-center gap-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
           >
             <RotateCcw size={12} /> 重置
           </button>
           <button
             onClick={() => setShowCli(true)}
-            className="flex items-center gap-1.5 rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
           >
             <Download size={12} /> 导出 / 报告
           </button>
@@ -513,9 +527,27 @@ export default function App() {
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className={`flex flex-1 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
+        {/* 移动端侧栏切换工具栏 */}
+        {isMobile && (
+          <div className="flex shrink-0 gap-1.5 border-b border-line bg-surface p-2">
+            <button
+              onClick={() => setMobilePanel((p) => (p === 'left' ? null : 'left'))}
+              className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'left' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
+            >
+              添加设备 / 拓扑
+            </button>
+            <button
+              onClick={() => setMobilePanel((p) => (p === 'right' ? null : 'right'))}
+              className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'right' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
+            >
+              逐跳诊断 / 设备配置
+            </button>
+          </div>
+        )}
+
         {/* 左侧栏 */}
-        <aside className="flex w-[220px] shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
+        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'h-[40vh] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 border-r p-3'}`}>
           <div>
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">添加设备</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -584,6 +616,7 @@ export default function App() {
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             fitView
+            fitViewOptions={{ padding: 0.18 }}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#CBD5E1" />
@@ -592,7 +625,7 @@ export default function App() {
         </main>
 
         {/* 右侧面板 */}
-        <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface">
+        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'h-[40vh] w-full border-t' : 'w-[340px] shrink-0 border-l'}`}>
           <div className="flex border-b border-line">
             <button
               onClick={() => setRightTab('diag')}
