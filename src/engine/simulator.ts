@@ -3,10 +3,12 @@ import type {
   Device,
   DeviceInterface,
   PacketProtocol,
+  PacketSnapshot,
   PingResult,
   StaticRoute,
   Topology,
   TraceStep,
+  VlanAction,
 } from './types';
 import { interfaceCidr, ipInCidr, isIpv4, maskToPrefix, normalizeCidr, prefixToMask } from './ip';
 
@@ -86,6 +88,87 @@ interface L2WalkResult {
   arrivalVlan?: number;
 }
 
+/** 逐跳推进的「线上的那一帧」：每走一跳就更新 MAC 对 / TTL / VLAN 标签状态 */
+interface FrameState {
+  srcIp: string;
+  dstIp: string;
+  protocol: LiveProtocol;
+  dstPort?: number;
+  direction: 'forward' | 'return';
+  ttl: number;
+  srcMac: string;
+  dstMac: string;
+  vlanTag?: number;
+  vlanAction: VlanAction;
+}
+
+const PROTOCOL_LABEL: Record<LiveProtocol, string> = {
+  icmp: 'ICMP (1)',
+  tcp: 'TCP (6)',
+  udp: 'UDP (17)',
+};
+
+/** 基于设备 ID + 端口生成确定性虚拟 MAC（02:xx:xx:xx:xx:xx，02 开头表示本地管理单播地址） */
+function virtualMac(deviceId: string, port: string): string {
+  const key = `${deviceId}:${port}`;
+  let primary = 0x811c9dc5;
+  let secondary = 0x9e3779b9;
+  for (let i = 0; i < key.length; i += 1) {
+    const code = key.charCodeAt(i);
+    primary = Math.imul(primary ^ code, 0x01000193) >>> 0;
+    secondary = Math.imul(secondary ^ code, 0x85ebca6b) >>> 0;
+  }
+  const octets = [
+    (primary >>> 24) & 0xff,
+    (primary >>> 16) & 0xff,
+    (primary >>> 8) & 0xff,
+    primary & 0xff,
+    (secondary >>> 24) & 0xff,
+  ];
+  return ['02', ...octets.map((octet) => octet.toString(16).padStart(2, '0'))].join(':');
+}
+
+/** 子接口没有独立 MAC，取其物理父口 */
+function macPortOf(iface: DeviceInterface): string {
+  return iface.parentInterface ?? iface.name;
+}
+
+function frameSnapshot(frame: FrameState): PacketSnapshot {
+  return {
+    srcMac: frame.srcMac,
+    dstMac: frame.dstMac,
+    etherType: frame.vlanTag !== undefined ? '0x8100 (802.1Q → IPv4)' : '0x0800 (IPv4)',
+    vlanTag: frame.vlanTag,
+    vlanAction: frame.vlanAction,
+    srcIp: frame.srcIp,
+    dstIp: frame.dstIp,
+    ttl: frame.ttl,
+    protocol: PROTOCOL_LABEL[frame.protocol],
+    icmpType:
+      frame.protocol === 'icmp'
+        ? frame.direction === 'forward'
+          ? 'Type 8 (Echo Request)'
+          : 'Type 0 (Echo Reply)'
+        : undefined,
+    dstPort: frame.protocol === 'icmp' ? undefined : frame.dstPort,
+  };
+}
+
+/** 这一跳出方向时，线上帧带不带 802.1Q 标签 */
+function emissionTag(
+  device: Device,
+  iface: DeviceInterface,
+  vlan: number | undefined,
+  arrivedTagged: boolean,
+): { vlanTag?: number; vlanAction: VlanAction } {
+  // 单臂路由子接口：出方向重新打上 dot1q 标签
+  if (iface.vlanId !== undefined) return { vlanTag: iface.vlanId, vlanAction: 'pushed' };
+  if (device.type === 'switch' && portMode(iface) === 'trunk') {
+    return { vlanTag: vlan, vlanAction: arrivedTagged ? 'tagged' : 'pushed' };
+  }
+  return { vlanTag: undefined, vlanAction: arrivedTagged ? 'popped' : 'untagged' };
+}
+
 function sortByName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name);
 }
@@ -116,14 +199,13 @@ function formatPacket(packet: Packet): string {
   return `${packet.protocol.toUpperCase()} src=${packet.srcIp} dst=${packet.dstIp}${port}`;
 }
 
-function buildContext(topology: Topology): SimContext {
-  const deviceMap = new Map<string, Device>();
-  for (const device of topology.devices) deviceMap.set(device.id, device);
-
+function buildAdjacency(topology: Topology, includeDisabled: boolean): Map<string, Neighbor[]> {
   const adjacency = new Map<string, Neighbor[]>();
   for (const device of topology.devices) adjacency.set(device.id, []);
 
   for (const link of topology.links) {
+    // 模拟断线的链路不参与物理邻接：物理寻路与 OSPF 邻接计算都会自动剔除它
+    if (!includeDisabled && link.disabled === true) continue;
     const a: Neighbor = {
       deviceId: link.target.deviceId,
       localPort: link.source.port,
@@ -144,18 +226,30 @@ function buildContext(topology: Topology): SimContext {
     list.sort((x, y) => `${x.linkId}:${x.localPort}`.localeCompare(`${y.linkId}:${y.localPort}`));
   }
 
-  return { topology, deviceMap, adjacency, routeCache: new Map() };
+  return adjacency;
+}
+
+function buildContext(topology: Topology): SimContext {
+  const deviceMap = new Map<string, Device>();
+  for (const device of topology.devices) deviceMap.set(device.id, device);
+
+  return { topology, deviceMap, adjacency: buildAdjacency(topology, false), routeCache: new Map() };
 }
 
 /** 只允许交换机作为中间节点，路由器会终结二层广播域 */
-function findPhysicalPath(ctx: SimContext, fromId: string, toId: string): PathEdge[] | null {
+function findPath(
+  adjacency: Map<string, Neighbor[]>,
+  deviceMap: Map<string, Device>,
+  fromId: string,
+  toId: string,
+): PathEdge[] | null {
   if (fromId === toId) return [];
   const visited = new Set<string>([fromId]);
   const queue: Array<{ deviceId: string; path: PathEdge[] }> = [{ deviceId: fromId, path: [] }];
 
   while (queue.length > 0) {
     const current = queue.shift()!;
-    for (const neighbor of ctx.adjacency.get(current.deviceId) ?? []) {
+    for (const neighbor of adjacency.get(current.deviceId) ?? []) {
       if (visited.has(neighbor.deviceId)) continue;
       const edge: PathEdge = {
         fromDeviceId: current.deviceId,
@@ -167,7 +261,7 @@ function findPhysicalPath(ctx: SimContext, fromId: string, toId: string): PathEd
       const nextPath = [...current.path, edge];
       if (neighbor.deviceId === toId) return nextPath;
 
-      const transit = ctx.deviceMap.get(neighbor.deviceId);
+      const transit = deviceMap.get(neighbor.deviceId);
       if (!transit || transit.type !== 'switch') continue;
 
       visited.add(neighbor.deviceId);
@@ -175,6 +269,17 @@ function findPhysicalPath(ctx: SimContext, fromId: string, toId: string): PathEd
     }
   }
   return null;
+}
+
+function findPhysicalPath(ctx: SimContext, fromId: string, toId: string): PathEdge[] | null {
+  return findPath(ctx.adjacency, ctx.deviceMap, fromId, toId);
+}
+
+/** 若把「模拟断线」的链路全部恢复，是否就存在物理路径（用于区分断线丢包与拓扑本身不通） */
+function blockedByDisabledLinks(ctx: SimContext, fromId: string, toId: string): boolean {
+  if (findPhysicalPath(ctx, fromId, toId)) return false;
+  const full = buildAdjacency(ctx.topology, true);
+  return findPath(full, ctx.deviceMap, fromId, toId) !== null;
 }
 
 function connectedEntries(device: Device): RoutingEntry[] {
@@ -487,8 +592,9 @@ function inferReturnGateway(
   if (!ingressPort) return undefined;
   const link = ctx.topology.links.find(
     (candidate) =>
-      (candidate.source.deviceId === device.id && candidate.source.port === ingressPort) ||
-      (candidate.target.deviceId === device.id && candidate.target.port === ingressPort),
+      candidate.disabled !== true &&
+      ((candidate.source.deviceId === device.id && candidate.source.port === ingressPort) ||
+        (candidate.target.deviceId === device.id && candidate.target.port === ingressPort)),
   );
   if (!link) return undefined;
 
@@ -589,10 +695,14 @@ function walkLayer2(
   toDeviceId: string,
   vlanHint: number | undefined,
   direction: 'forward' | 'return',
+  frame: FrameState,
+  presetPath: PathEdge[] | null,
 ): L2WalkResult {
-  const path = findPhysicalPath(ctx, fromDevice.id, toDeviceId);
+  const path = presetPath;
   if (!path) {
     const target = findDevice(ctx, toDeviceId);
+    const cutByUser = blockedByDisabledLinks(ctx, fromDevice.id, toDeviceId);
+    const targetName = target?.name ?? toDeviceId;
     const drop = makeStep({
       direction,
       deviceId: fromDevice.id,
@@ -600,16 +710,23 @@ function walkLayer2(
       outPort: fromPort,
       layer: 'L1',
       status: 'drop',
-      humanSummary: `${fromDevice.name} 和 ${target?.name ?? toDeviceId} 之间没有可用的物理链路，数据帧根本发不出去。`,
-      techDetail: `接口 ${fromPort} 的链路状态为 down：二层拓扑搜索找不到通往 ${target?.name ?? toDeviceId} 的路径（可能的中间设备必须为交换机）。`,
+      humanSummary: cutByUser
+        ? `${fromDevice.name} 到 ${targetName} 的链路被模拟断线，而且没有可用的备用路径，目标不可达，数据包在这里被丢掉。`
+        : `${fromDevice.name} 和 ${targetName} 之间没有可用的物理链路，数据帧根本发不出去。`,
+      techDetail: cutByUser
+        ? `接口 ${fromPort} 的链路状态为 down（模拟断线）：二层拓扑搜索找不到通往 ${targetName} 的路径，OSPF 也无备用路由可绕行。`
+        : `接口 ${fromPort} 的链路状态为 down：二层拓扑搜索找不到通往 ${targetName} 的路径（可能的中间设备必须为交换机）。`,
       fixSuggestion: {
         kind: 'check-cabling',
         deviceId: fromDevice.id,
         interfaceName: fromPort,
-        title: '检查物理连线与端口状态',
-        description: `确认 ${fromDevice.name} 的 ${fromPort} 与目标设备之间的网线已连接，且两端端口没有被 shutdown。`,
+        title: cutByUser ? '恢复被断开的链路后重测' : '检查物理连线与端口状态',
+        description: cutByUser
+          ? `在画布上点击对应连线上的「已断线 · 恢复」把链路恢复，或为 ${fromDevice.name} 到 ${targetName} 补一条备用路径。`
+          : `确认 ${fromDevice.name} 的 ${fromPort} 与目标设备之间的网线已连接，且两端端口没有被 shutdown。`,
       },
     });
+    drop.packetSnapshot = frameSnapshot(frame);
     return { ok: false, steps: [drop], drop };
   }
 
@@ -642,6 +759,7 @@ function walkLayer2(
         const drop = vlanDropStep(fromDev, edge.fromPort, vlan, direction, 'access', {
           peerName: toDev.name,
         });
+        drop.packetSnapshot = frameSnapshot(frame);
         steps.push(drop);
         return { ok: false, steps, drop };
       }
@@ -649,6 +767,7 @@ function walkLayer2(
         const drop = vlanDropStep(fromDev, edge.fromPort, vlan, direction, 'trunk', {
           peerName: toDev.name,
         });
+        drop.packetSnapshot = frameSnapshot(frame);
         steps.push(drop);
         return { ok: false, steps, drop };
       }
@@ -662,6 +781,7 @@ function walkLayer2(
           ingressPort: edge.toPort,
           peerName: fromDev.name,
         });
+        drop.packetSnapshot = frameSnapshot(frame);
         steps.push(drop);
         return { ok: false, steps, drop };
       }
@@ -670,25 +790,34 @@ function walkLayer2(
           ingressPort: edge.toPort,
           peerName: fromDev.name,
         });
+        drop.packetSnapshot = frameSnapshot(frame);
         steps.push(drop);
         return { ok: false, steps, drop };
       }
 
+      // 二层交换机不改 MAC、不改 TTL，只按出端口决定这一跳的帧带不带 802.1Q 标签
       const nextEdge = path[i + 1];
-      steps.push(
-        makeStep({
-          direction,
-          deviceId: toDev.id,
-          deviceName: toDev.name,
-          inPort: edge.toPort,
-          outPort: nextEdge?.fromPort,
-          vlan,
-          layer: 'L2',
-          status: 'pass',
-          humanSummary: `${toDev.name} 在 VLAN ${vlan} 内把数据帧从 ${edge.toPort} 转发到 ${nextEdge?.fromPort ?? '目标设备'}。`,
-          techDetail: `VLAN ${vlan} 二层转发表命中：ingress ${edge.toPort} → egress ${nextEdge?.fromPort ?? 'local'}；帧 untagged/tagged 转换正常。`,
-        }),
-      );
+      const egressIface = nextEdge ? findInterface(toDev, nextEdge.fromPort) : undefined;
+      if (egressIface) {
+        const tag = emissionTag(toDev, egressIface, vlan, frame.vlanTag !== undefined);
+        frame.vlanTag = tag.vlanTag;
+        frame.vlanAction = tag.vlanAction;
+      }
+
+      const step = makeStep({
+        direction,
+        deviceId: toDev.id,
+        deviceName: toDev.name,
+        inPort: edge.toPort,
+        outPort: nextEdge?.fromPort,
+        vlan,
+        layer: 'L2',
+        status: 'pass',
+        humanSummary: `${toDev.name} 在 VLAN ${vlan} 内把数据帧从 ${edge.toPort} 转发到 ${nextEdge?.fromPort ?? '目标设备'}。`,
+        techDetail: `VLAN ${vlan} 二层转发表命中：ingress ${edge.toPort} → egress ${nextEdge?.fromPort ?? 'local'}；帧 untagged/tagged 转换正常。`,
+      });
+      step.packetSnapshot = frameSnapshot(frame);
+      steps.push(step);
     }
   }
 
@@ -721,6 +850,26 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
     dstPort: options.dstPort,
   };
 
+  // 逐跳推进的线上帧：出方向确定后会用真实出/入端口重算 MAC，TTL 随三层转发递减
+  const startIface = [...(ctx.deviceMap.get(options.startDeviceId)?.interfaces ?? [])].sort(sortByName)[0];
+  const frame: FrameState = {
+    srcIp: options.srcIp,
+    dstIp: options.dstIp,
+    protocol: options.protocol,
+    dstPort: options.dstPort,
+    direction: options.direction,
+    ttl: DEFAULT_TTL,
+    srcMac: virtualMac(options.startDeviceId, startIface?.name ?? 'G0/0/1'),
+    dstMac: virtualMac('unresolved', options.dstIp),
+    vlanAction: 'untagged',
+  };
+
+  /** 压入一跳，并冻结此刻线上帧的报文头快照 */
+  const push = (step: TraceStep) => {
+    step.packetSnapshot = frameSnapshot(frame);
+    steps.push(step);
+  };
+
   const finish = (delivered: boolean, failure?: TraceStep): DirectionResult => {
     steps.forEach((step, index) => {
       step.hopIndex = index + 1;
@@ -739,7 +888,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       humanSummary: '发起仿真的源设备不存在，请检查拓扑数据。',
       techDetail: `deviceId=${options.startDeviceId} 未在 topology.devices 中找到。`,
     });
-    steps.push(drop);
+    push(drop);
     return finish(false, drop);
   }
 
@@ -769,7 +918,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
           humanSummary: `${device.name} 不是路由器，无法继续三层转发这个数据包。`,
           techDetail: `目的 IP ${options.dstIp} 仍需三层转发，但当前设备 type=${device.type}，缺少路由能力。`,
         });
-        steps.push(drop);
+        push(drop);
         return finish(false, drop);
       }
 
@@ -806,7 +955,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
             },
           },
         });
-        steps.push(drop);
+        push(drop);
         return finish(false, drop);
       }
       ingressIface = resolution.iface;
@@ -814,11 +963,12 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       const verdict = evaluateAcl(device, ingressIface, true, packet);
       if (verdict && !verdict.allowed) {
         const drop = aclDropStep(device, ingressIface, 'inbound', verdict, packet, options.direction);
-        steps.push(drop);
+        push(drop);
         return finish(false, drop);
       }
 
       ttl -= 1;
+      frame.ttl = ttl;
       if (ttl <= 0) {
         const drop = makeStep({
           direction: options.direction,
@@ -836,7 +986,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
             description: '逐个设备执行 traceroute，确认数据包没有在两台路由器之间来回打转。',
           },
         });
-        steps.push(drop);
+        push(drop);
         return finish(false, drop);
       }
     }
@@ -887,7 +1037,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
               patch: { destination: missingNetwork, nextHop: gateway },
             },
       });
-      steps.push(drop);
+      push(drop);
       return finish(false, drop);
     }
 
@@ -905,7 +1055,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
         humanSummary: `${device.name} 命中的路由缺少下一跳地址，数据包无法继续转发。`,
         techDetail: `路由 ${route.destination} source=${route.source} 无 nextHop 字段。`,
       });
-      steps.push(drop);
+      push(drop);
       return finish(false, drop);
     }
 
@@ -931,14 +1081,14 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
           description: `确认 ${nextTargetIp} 与 ${device.name} 的某个三层接口处于同一网段。`,
         },
       });
-      steps.push(drop);
+      push(drop);
       return finish(false, drop);
     }
 
     const outboundVerdict = evaluateAcl(device, egressIface, false, packet);
     if (outboundVerdict && !outboundVerdict.allowed) {
       const drop = aclDropStep(device, egressIface, 'outbound', outboundVerdict, packet, options.direction);
-      steps.push(drop);
+      push(drop);
       return finish(false, drop);
     }
 
@@ -964,9 +1114,24 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
           description: `确认 ${nextTargetIp} 已配置在某台对端设备上，并且它与 ${egressIface.name} 处于同一 VLAN / 二层网段。`,
         },
       });
-      steps.push(drop);
+      push(drop);
       return finish(false, drop);
     }
+
+    let vlanHint: number | undefined;
+    if (egressIface.vlanId !== undefined) vlanHint = egressIface.vlanId;
+    else if (device.type === 'router') vlanHint = 1;
+
+    // 先算出物理路径，才能确定这一跳线上帧的源/目的 MAC（出端口 → 对端入端口）
+    const path = findPhysicalPath(ctx, device.id, owner.device.id);
+    const firstEdge = path && path.length > 0 ? path[0] : undefined;
+    const lastEdge = path && path.length > 0 ? path[path.length - 1] : undefined;
+    const arrivedTagged = !isOrigin && inVlan !== undefined && inVlan !== 1;
+    frame.srcMac = virtualMac(device.id, firstEdge?.fromPort ?? macPortOf(egressIface));
+    frame.dstMac = virtualMac(owner.device.id, lastEdge?.toPort ?? macPortOf(owner.iface));
+    const tag = emissionTag(device, egressIface, vlanHint, arrivedTagged);
+    frame.vlanTag = tag.vlanTag;
+    frame.vlanAction = tag.vlanAction;
 
     const sourceStep = buildForwardingStep({
       direction: options.direction,
@@ -982,13 +1147,18 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       nextTargetIp,
       ownerName: owner.device.name,
     });
-    steps.push(sourceStep);
+    push(sourceStep);
 
-    let vlanHint: number | undefined;
-    if (egressIface.vlanId !== undefined) vlanHint = egressIface.vlanId;
-    else if (device.type === 'router') vlanHint = 1;
-
-    const walk = walkLayer2(ctx, device, egressIface.name, owner.device.id, vlanHint, options.direction);
+    const walk = walkLayer2(
+      ctx,
+      device,
+      egressIface.name,
+      owner.device.id,
+      vlanHint,
+      options.direction,
+      frame,
+      path,
+    );
     sourceStep.vlan = walk.vlan ?? sourceStep.vlan;
     steps.push(...walk.steps);
 
@@ -1011,7 +1181,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
             : `${owner.device.name} 收到了回程的 Ping 应答，整条链路双向连通。`,
         techDetail: `${formatPacket(packet)}；目的 IP ${options.dstIp} 命中 ${owner.device.name} 接口 ${owner.iface.name}；ICMP Echo 处理完成。`,
       });
-      steps.push(deliver);
+      push(deliver);
       return finish(true);
     }
 
@@ -1037,7 +1207,7 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       description: '检查各路由器的静态路由/OSPF 拓扑是否形成环路。',
     },
   });
-  steps.push(loopDrop);
+  push(loopDrop);
   return finish(false, loopDrop);
 }
 

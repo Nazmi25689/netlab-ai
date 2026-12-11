@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { CheckCircle2, XCircle, Zap, ChevronDown, ChevronRight } from 'lucide-react';
-import type { PingResult, TraceStep } from '../engine/types';
+import type { PacketSnapshot, PingResult, TraceStep, VlanAction } from '../engine/types';
 
 interface Props {
   result: PingResult | null;
@@ -9,6 +9,83 @@ interface Props {
   conclusionRevealed: boolean;
   onApplyFix: (step: TraceStep) => void;
   applying: boolean;
+}
+
+const VLAN_ACTION_LABEL: Record<VlanAction, string> = {
+  untagged: 'untagged · 无标签',
+  tagged: 'tagged · 透传标签',
+  pushed: 'pushed · 压入标签',
+  popped: 'popped · 剥离标签',
+};
+
+function DecodeLayer({
+  title,
+  highlight,
+  children,
+}: {
+  title: string;
+  highlight?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={`min-w-0 rounded border px-1.5 py-1 ${highlight ? 'border-brand bg-brand-soft' : 'border-line bg-white'}`}>
+      <div className={`text-[9px] font-semibold uppercase tracking-wide ${highlight ? 'text-brand' : 'text-ink-faint'}`}>
+        {title}
+      </div>
+      <div className="mt-0.5 min-w-0 space-y-0.5 break-all text-ink">{children}</div>
+    </div>
+  );
+}
+
+/** Wireshark 风格逐跳协议栈解码卡：Ethernet II / 802.1Q / IPv4 / ICMP-L4 分层展示 */
+function PacketDecodeCard({ snapshot }: { snapshot?: PacketSnapshot }) {
+  if (!snapshot) return null;
+
+  const hasTag = snapshot.vlanTag !== undefined;
+  const vlanAction = snapshot.vlanAction ? VLAN_ACTION_LABEL[snapshot.vlanAction] : 'untagged · 无标签';
+  const l4 = [
+    snapshot.protocol,
+    snapshot.icmpType,
+    snapshot.dstPort !== undefined ? `dport ${snapshot.dstPort}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  return (
+    <div className="mt-2 min-w-0 rounded border border-line bg-canvas p-1.5">
+      <div className="mb-1 text-[9px] font-semibold uppercase tracking-wide text-ink-faint">
+        Wireshark 协议栈解码
+      </div>
+      <div className="min-w-0 space-y-1 font-mono text-[10px] leading-snug tabular-nums">
+        <DecodeLayer title="Ethernet II">
+          <div>src {snapshot.srcMac}</div>
+          <div>dst {snapshot.dstMac}</div>
+          <div>type {snapshot.etherType}</div>
+        </DecodeLayer>
+
+        <DecodeLayer title="802.1Q VLAN" highlight={hasTag}>
+          {hasTag ? (
+            <>
+              <div>vid {snapshot.vlanTag}</div>
+              <div>{vlanAction}</div>
+            </>
+          ) : (
+            <div className="text-ink-muted">{vlanAction}</div>
+          )}
+        </DecodeLayer>
+
+        <DecodeLayer title="IPv4 (TTL)">
+          <div>src {snapshot.srcIp}</div>
+          <div>dst {snapshot.dstIp}</div>
+          <div>ttl {snapshot.ttl}</div>
+        </DecodeLayer>
+
+        <DecodeLayer title="ICMP / L4">
+          <div>{l4}</div>
+        </DecodeLayer>
+      </div>
+    </div>
+  );
 }
 
 function StepRow({ step, active }: { step: TraceStep; active: boolean }) {
@@ -41,11 +118,14 @@ function StepRow({ step, active }: { step: TraceStep; active: boolean }) {
       </div>
       <p className="mt-1.5 leading-snug text-ink-muted">{step.humanSummary}</p>
       {open && (
-        <div className="mt-2 rounded bg-canvas p-2 font-mono text-[10px] leading-relaxed text-ink-muted">
-          <div>{step.techDetail}</div>
-          {step.inPort && <div className="mt-1">in: {step.inPort}{step.outPort ? ` → out: ${step.outPort}` : ''}</div>}
-          {step.vlan !== undefined && <div>vlan: {step.vlan}</div>}
-        </div>
+        <>
+          <div className="mt-2 rounded bg-canvas p-2 font-mono text-[10px] leading-relaxed text-ink-muted">
+            <div>{step.techDetail}</div>
+            {step.inPort && <div className="mt-1">in: {step.inPort}{step.outPort ? ` → out: ${step.outPort}` : ''}</div>}
+            {step.vlan !== undefined && <div>vlan: {step.vlan}</div>}
+          </div>
+          <PacketDecodeCard snapshot={step.packetSnapshot} />
+        </>
       )}
     </div>
   );

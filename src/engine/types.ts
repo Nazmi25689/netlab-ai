@@ -86,6 +86,8 @@ export interface Link {
   id: string;
   source: LinkEndpoint;
   target: LinkEndpoint;
+  /** true = 模拟物理断线：仿真引擎会把它从物理邻接与 OSPF 计算中剔除；缺省/false 表示链路正常 */
+  disabled?: boolean;
 }
 
 export interface Topology {
@@ -122,6 +124,36 @@ export interface FixSuggestion {
   patch?: Record<string, unknown>;
 }
 
+/** 802.1Q 标签在当前这一跳链路上的处理动作 */
+export type VlanAction = 'untagged' | 'tagged' | 'pushed' | 'popped';
+
+/**
+ * Wireshark 风格逐跳报文头快照：这一跳链路上实际跑的那一帧长什么样。
+ * 全部为确定性推导值（虚拟 MAC 基于设备 ID + 端口生成），便于教学与单测断言。
+ */
+export interface PacketSnapshot {
+  /** 源 MAC，基于设备 ID + 端口生成的确定性虚拟 MAC（02:xx:xx:xx:xx:xx） */
+  srcMac: string;
+  /** 目的 MAC */
+  dstMac: string;
+  /** 以太类型，如 0x0800 (IPv4) / 0x8100 (802.1Q → IPv4) */
+  etherType: string;
+  /** 802.1Q VLAN ID，帧不带标签时缺省 */
+  vlanTag?: number;
+  /** 这一跳对 VLAN 标签做了什么 */
+  vlanAction?: VlanAction;
+  srcIp: string;
+  dstIp: string;
+  /** IPv4 TTL：初始 64，每经过一跳三层路由器减 1，经过二层交换机保持不变 */
+  ttl: number;
+  /** 如 ICMP (1) / TCP (6) / UDP (17) */
+  protocol: string;
+  /** ICMP 类型：去程 Type 8 (Echo Request)、回程 Type 0 (Echo Reply) */
+  icmpType?: string;
+  /** TCP / UDP 目的端口 */
+  dstPort?: number;
+}
+
 export interface TraceStep {
   /** 从 1 开始的跳数，去程与回程分别编号 */
   hopIndex: number;
@@ -138,6 +170,8 @@ export interface TraceStep {
   /** 专业证据：报文五元组、命中的表项/规则、接口状态 */
   techDetail: string;
   fixSuggestion?: FixSuggestion;
+  /** 逐跳报文头透视：这一跳链路上的 Ethernet II / 802.1Q / IPv4 / L4 字段 */
+  packetSnapshot?: PacketSnapshot;
 }
 
 export interface PingResult {

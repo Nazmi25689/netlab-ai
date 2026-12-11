@@ -13,7 +13,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square } from 'lucide-react';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X } from 'lucide-react';
 
 import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
@@ -26,6 +26,7 @@ import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canv
 import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenarios/presets';
 import { simulatePing } from './engine/simulator';
 import { applyFix } from './engine/fixApplier';
+import { decodeTopologyFromHash, type SharePayload } from './engine/shareCodec';
 import type { Device, DeviceType, PingResult, Topology, TraceStep } from './engine/types';
 
 const nodeTypes = { device: DeviceNode };
@@ -99,6 +100,8 @@ export default function App() {
   const [tourIdx, setTourIdx] = useState(-1);
   // AI 建网弹窗是否需要「打开即自动跑流水线」（导览 Step 4 用）
   const [aiLabAutoRun, setAiLabAutoRun] = useState(false);
+  // 分享链接 / JSON 导入后的可关闭轻量提示
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
   // 诊断动画定时器（runDiagnosis 专属）
   const diagTimersRef = useRef<number[]>([]);
   // React Flow 实例（新增设备后自动 fitView）
@@ -131,25 +134,33 @@ export default function App() {
     );
   }, [topology, anim, setNodes]);
 
-  // 同步包点状态到边 data
+  // 页面首次加载：地址栏若带有效的 #topo= 分享片段，自动还原拓扑（含断线状态与源目 IP）
   useEffect(() => {
-    setEdges((eds) =>
-      eds.map((edge) => {
-        const packet = anim.packets[edge.id];
-        const base = (edge.data ?? {}) as PacketEdgeData;
-        return {
-          ...edge,
-          data: {
-            ...base,
-            packetDir: packet?.dir,
-            packetLabel: packet?.label,
-            stroke: packet ? (packet.dir === 'forward' ? '#2563EB' : '#10B981') : '#94A3B8',
-            strokeWidth: packet ? 2.5 : 1.5,
-          },
-        };
-      }),
-    );
-  }, [anim, setEdges]);
+    let cancelled = false;
+    const hash = window.location.hash;
+    if (!hash || !hash.includes('topo=')) return;
+    void decodeTopologyFromHash(hash).then((payload) => {
+      if (cancelled || !payload) return;
+      const topo = payload.topology;
+      setTopology(topo);
+      setResult(null);
+      setAnim(IDLE_ANIMATION);
+      setPlayingIndex(-1);
+      setConclusionRevealed(false);
+      setSelectedDeviceId(null);
+      setActiveScenarioId('custom');
+      setSrcDeviceId(
+        payload.srcDeviceId && topo.devices.some((d) => d.id === payload.srcDeviceId)
+          ? payload.srcDeviceId
+          : (topo.devices[0]?.id ?? ''),
+      );
+      if (payload.dstIp) setDstIp(payload.dstIp);
+      setShareNotice('已从分享链接加载拓扑');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // 监听视口宽度，驱动窄屏响应式布局
   useEffect(() => {
@@ -169,6 +180,47 @@ export default function App() {
     tourTimersRef.current.forEach((t) => window.clearTimeout(t));
     tourTimersRef.current = [];
   }, []);
+
+  // 一键「断线 / 恢复」：切换链路 disabled 并清空过期的诊断高亮，方便立即重测
+  const handleToggleLinkDisabled = useCallback(
+    (linkId: string) => {
+      clearDiagTimers();
+      setTopology((prev) => ({
+        ...prev,
+        links: prev.links.map((link) =>
+          link.id === linkId ? { ...link, disabled: link.disabled !== true } : link,
+        ),
+      }));
+      setResult(null);
+      setAnim(IDLE_ANIMATION);
+      setPlayingIndex(-1);
+      setConclusionRevealed(false);
+    },
+    [clearDiagTimers],
+  );
+
+  // 同步包点状态、断线状态与断线按钮到边 data
+  useEffect(() => {
+    setEdges((eds) =>
+      eds.map((edge) => {
+        const packet = anim.packets[edge.id];
+        const base = (edge.data ?? {}) as PacketEdgeData;
+        const disabled = topology.links.some((link) => link.id === edge.id && link.disabled === true);
+        return {
+          ...edge,
+          data: {
+            ...base,
+            disabled,
+            onToggleDisabled: handleToggleLinkDisabled,
+            packetDir: packet?.dir,
+            packetLabel: packet?.label,
+            stroke: packet ? (packet.dir === 'forward' ? '#2563EB' : '#10B981') : '#94A3B8',
+            strokeWidth: packet ? 2.5 : 1.5,
+          },
+        };
+      }),
+    );
+  }, [anim, topology, handleToggleLinkDisabled, setEdges]);
 
   // 根据已播放到第几跳，计算节点/连线/包点高亮状态
   const computeStateUpTo = (steps: TraceStep[], upToIndex: number, topo: Topology): AnimationState => {
@@ -263,10 +315,13 @@ export default function App() {
     [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers],
   );
 
-  // 切换到某个预设场景（自动填入预设源目）
+  // 切换到某个预设场景（自动填入预设源目；重置时自动恢复所有被断开的链路）
   const applyScenario = (preset: ScenarioPreset) => {
     clearDiagTimers();
-    setTopology(preset.topology);
+    setTopology({
+      ...preset.topology,
+      links: preset.topology.links.map((link) => ({ ...link, disabled: false })),
+    });
     setResult(null);
     setAnim(IDLE_ANIMATION);
     setPlayingIndex(-1);
@@ -275,6 +330,25 @@ export default function App() {
     setActiveScenarioId(preset.id);
     setSrcDeviceId(preset.srcDeviceId);
     setDstIp(preset.dstIp);
+  };
+
+  // 导入拓扑 JSON：还原到主画布
+  const handleImportTopology = (payload: SharePayload) => {
+    clearDiagTimers();
+    setTopology(payload.topology);
+    setResult(null);
+    setAnim(IDLE_ANIMATION);
+    setPlayingIndex(-1);
+    setConclusionRevealed(false);
+    setSelectedDeviceId(null);
+    setActiveScenarioId('custom');
+    setSrcDeviceId(
+      payload.srcDeviceId && payload.topology.devices.some((d) => d.id === payload.srcDeviceId)
+        ? payload.srcDeviceId
+        : (payload.topology.devices[0]?.id ?? ''),
+    );
+    if (payload.dstIp) setDstIp(payload.dstIp);
+    setShareNotice('已从 JSON 文件导入拓扑');
   };
 
   // AI 验真弹窗：把某套拓扑加载到主画布
@@ -521,6 +595,20 @@ export default function App() {
         </div>
       </header>
 
+      {/* 分享链接 / JSON 导入提示：可关闭的轻量提示条 */}
+      {shareNotice && (
+        <div className="flex items-center gap-2 border-b border-brand bg-brand-soft px-4 py-1.5 text-[11px] text-ink">
+          <span>{shareNotice}</span>
+          <button
+            onClick={() => setShareNotice(null)}
+            aria-label="关闭提示"
+            className="ml-auto text-ink-muted hover:text-ink"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
       {/* 30 秒体验进度条 */}
       {tourActive && tourIdx >= 0 && (
         <div className="border-b border-warn bg-warn-soft px-4 py-1.5">
@@ -665,6 +753,9 @@ export default function App() {
           result={result}
           scenarioBrief={activePreset?.brief}
           scenarioName={activePreset?.name}
+          srcDeviceId={srcDeviceId}
+          dstIp={dstIp}
+          onImportTopology={handleImportTopology}
           onClose={() => setShowCli(false)}
         />
       )}

@@ -178,7 +178,10 @@ const ospfTriangle: ScenarioPreset = {
   id: 'teach-ospf',
   name: '④ OSPF：三角拓扑自动收敛',
   category: 'teaching',
-  brief: ['R1-R2-R3 全启用 OSPF，PC1 → PC2 走最短路径，直连断开时自动绕路。'],
+  brief: [
+    'R1-R2-R3 全启用 OSPF，PC1 → PC2 走最短路径，直连断开时自动绕路。',
+    '动手体验：点击 R1 ↔ R3 连线上的「断线」，再点「▶ 发包诊断」，观察 OSPF 实时重收敛自动改走 R1 → R2 → R3。',
+  ],
   srcDeviceId: 'pc1',
   dstIp: '10.0.3.10',
   topology: {
