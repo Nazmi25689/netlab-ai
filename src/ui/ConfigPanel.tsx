@@ -1,13 +1,16 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import type { AclRule, Device, DeviceInterface, StaticRoute, Topology } from '../engine/types';
 import { inspectRoutingTable, isPrivateIpv4 } from '../engine/simulator';
+import CliTerminal from './CliTerminal';
 
 interface Props {
   device: Device | null;
   /** 当前画布拓扑：用于实时计算所选路由器的路由表（随断线 / OSPF / 静态路由修改刷新） */
   topology?: Topology;
   onChange: (next: Device) => void;
+  /** CLI 默写终端写配置命令产生的新拓扑：同步画布并清除过期诊断高亮 */
+  onUpdateTopology?: (next: Topology) => void;
 }
 
 const ROUTE_BADGE: Record<'C' | 'S' | 'O', string> = {
@@ -29,7 +32,10 @@ function Field({ label, value, onChange, mono = true }: { label: string; value: 
   );
 }
 
-export default function ConfigPanel({ device, topology, onChange }: Props) {
+export default function ConfigPanel({ device, topology, onChange, onUpdateTopology }: Props) {
+  // 可视化表单 / CLI 默写终端 分段切换
+  const [mode, setMode] = useState<'form' | 'cli'>('form');
+
   // 实时路由表：随画布断线 / 恢复、OSPF 开关与静态路由修改自动重算
   const routeRows = useMemo(
     () => (topology && device?.type === 'router' ? inspectRoutingTable(topology, device.id) : []),
@@ -110,7 +116,36 @@ export default function ConfigPanel({ device, topology, onChange }: Props) {
   };
 
   return (
-    <div className="h-full space-y-3 overflow-y-auto p-2.5 text-xs">
+    <div className="flex h-full min-h-0 flex-col">
+      {/* 紧凑分段切换：可视化表单 | CLI 默写终端 */}
+      <div className="shrink-0 border-b border-line px-2.5 py-1.5">
+        <div className="flex gap-1 rounded border border-line bg-canvas p-0.5">
+          <button
+            onClick={() => setMode('form')}
+            className={`flex-1 rounded px-2 py-1 text-[11px] ${
+              mode === 'form' ? 'bg-brand font-semibold text-white' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            可视化表单
+          </button>
+          <button
+            onClick={() => setMode('cli')}
+            disabled={!topology || !onUpdateTopology}
+            className={`flex-1 rounded px-2 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-40 ${
+              mode === 'cli' ? 'bg-brand font-semibold text-white' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            CLI 默写终端
+          </button>
+        </div>
+      </div>
+
+      {mode === 'cli' && topology && onUpdateTopology ? (
+        <div className="min-h-0 flex-1">
+          <CliTerminal key={device.id} device={device} topology={topology} onUpdateTopology={onUpdateTopology} />
+        </div>
+      ) : (
+    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
       <Field label="设备名" value={device.name} onChange={(v) => update({ name: v })} mono={false} />
 
       {device.type === 'router' && topology && (
@@ -366,6 +401,8 @@ export default function ConfigPanel({ device, topology, onChange }: Props) {
           ))}
         </div>
       </div>
+    </div>
+      )}
     </div>
   );
 }

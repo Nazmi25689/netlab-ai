@@ -19,6 +19,7 @@ import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
 import DiagnosticPanel from './ui/DiagnosticPanel';
 import ConfigPanel from './ui/ConfigPanel';
+import ReviewPanel from './ui/ReviewPanel';
 import CliExportModal from './ui/CliExportModal';
 import AiLabModal from './ui/AiLabModal';
 import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
@@ -26,6 +27,7 @@ import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canv
 import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenarios/presets';
 import { simulatePing } from './engine/simulator';
 import { applyFix } from './engine/fixApplier';
+import { reviewTopologyConfig, type ConfigReviewIssue } from './engine/configReviewer';
 import { decodeTopologyFromHash, type SharePayload } from './engine/shareCodec';
 import type { Device, DeviceType, Link, PingResult, Topology, TraceStep } from './engine/types';
 
@@ -78,7 +80,7 @@ export default function App() {
   const [playingIndex, setPlayingIndex] = useState(-1);
   const [anim, setAnim] = useState<AnimationState>(IDLE_ANIMATION);
   const [applying, setApplying] = useState(false);
-  const [rightTab, setRightTab] = useState<'diag' | 'config'>('diag');
+  const [rightTab, setRightTab] = useState<'diag' | 'config' | 'review'>('diag');
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showCli, setShowCli] = useState(false);
   const [showAiLab, setShowAiLab] = useState(false);
@@ -444,6 +446,28 @@ export default function App() {
     [],
   );
 
+  // 配置 Code Review：拓扑一变就重新静态审查，Tab 角标实时刷新
+  const reviewReport = useMemo(() => reviewTopologyConfig(topology), [topology]);
+
+  // CLI 写配置命令：同步画布拓扑，并清掉过期的诊断高亮，方便立即重测
+  const handleUpdateTopology = useCallback(
+    (next: Topology) => {
+      clearDiagTimers();
+      setTopology(next);
+      setResult(null);
+      setAnim(IDLE_ANIMATION);
+      setPlayingIndex(-1);
+      setConclusionRevealed(false);
+    },
+    [clearDiagTimers],
+  );
+
+  // 点击审查问题卡片：选中对应设备并切到「设备配置」Tab
+  const handleSelectIssue = useCallback((issue: ConfigReviewIssue) => {
+    setSelectedDeviceId(issue.deviceId);
+    setRightTab('config');
+  }, []);
+
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
 
   // ============================================================
@@ -661,7 +685,7 @@ export default function App() {
               onClick={() => setMobilePanel((p) => (p === 'right' ? null : 'right'))}
               className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'right' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
             >
-              逐跳诊断 / 设备配置
+              诊断 / 配置 / 审查
             </button>
           </div>
         )}
@@ -760,12 +784,35 @@ export default function App() {
             >
               设备配置
             </button>
+            <button
+              onClick={() => setRightTab('review')}
+              className={`flex min-w-0 flex-1 items-center justify-center gap-1 py-2 text-xs ${rightTab === 'review' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
+            >
+              <span className="whitespace-nowrap">配置审查</span>
+              {reviewReport.counts.critical > 0 && (
+                <span className="shrink-0 rounded-full bg-danger px-1 font-mono text-[9px] font-semibold tabular-nums text-white">
+                  {reviewReport.counts.critical}
+                </span>
+              )}
+              {reviewReport.counts.warning > 0 && (
+                <span className="shrink-0 rounded-full bg-warn px-1 font-mono text-[9px] font-semibold tabular-nums text-ink">
+                  {reviewReport.counts.warning}
+                </span>
+              )}
+            </button>
           </div>
           <div className="flex-1 overflow-hidden">
             {rightTab === 'diag' ? (
               <DiagnosticPanel result={result} playingIndex={playingIndex} conclusionRevealed={conclusionRevealed} onApplyFix={handleApplyFix} applying={applying} />
+            ) : rightTab === 'review' ? (
+              <ReviewPanel report={reviewReport} onSelectIssue={handleSelectIssue} />
             ) : (
-              <ConfigPanel device={selectedDevice} topology={topology} onChange={updateSelectedDevice} />
+              <ConfigPanel
+                device={selectedDevice}
+                topology={topology}
+                onChange={updateSelectedDevice}
+                onUpdateTopology={handleUpdateTopology}
+              />
             )}
           </div>
         </aside>
