@@ -1,23 +1,27 @@
-# NetLab AI（拓扑诊所）
+# NetLab AI（拓扑诊所）· v3.0
 
-> **零安装、纯前端、带确定性协议引擎防幻觉校验的浏览器网络工程仿真与 AI 排障实验室**
+> **零安装、纯前端、带确定性协议引擎防幻觉校验的浏览器网络工程仿真与 AI 排障教练**
+> 从「仿真器」进化为「教 → 练 → 评」全周期学习系统：看懂故障 → 一键修通 → 盲排考场实战 → 错题画像复盘 → 导出真机命令与 A4 实验报告。
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-traesite.cn-2563EB?style=flat-square)](https://37p0zzmzr5o3967ueen.traesite.cn)
-[![Tests](https://img.shields.io/badge/Vitest-53%2F53%20Passed-10B981?style=flat-square)](#本地运行与测试)
-[![Stack](https://img.shields.io/badge/React%20%2B%20TypeScript-Vite%20%2B%20React%20Flow-6366F1?style=flat-square)](#技术栈与架构)
+[![Tests](https://img.shields.io/badge/Vitest-156%2F156%20Passed-10B981?style=flat-square)](#本地运行与测试)
+[![Stack](https://img.shields.io/badge/React%2019%20%2B%20TypeScript-Vite%20%2B%20React%20Flow-6366F1?style=flat-square)](#技术栈与架构)
 
-**在线体验**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，无需登录与本地环境，支持桌面端与手机端）
+**在线体验**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，无需登录与本地环境，打开后点顶栏「60 秒看亮点」自动串演全部核心能力；支持桌面端与手机端）
 
 ---
 
 ## 为什么做这个项目（解决的真实痛点）
 
-网络工程专业学生在学习《计算机网络》《路由与交换技术》时，长期面临三个痛点：
-1. **传统桌面仿真软件门槛高**：华为 eNSP 在 Windows 11 下频繁报错（如 Error 40、VirtualBox 兼容问题），Packet Tracer 安装包臃肿且全靠纯黑框敲命令，新手排查“为什么 Ping 不通”成本极高。
-2. **通用大模型直接建网存在“协议幻觉”**：直接让 LLM 生成拓扑与配置，极易遗漏回程路由、写反 ACL 规则顺序或漏配 Trunk 放行 VLAN，表面看似合理实则根本不通。
-3. **实验报告交付繁琐**：传统工具截图为黑底且缺乏逐跳证据链，整理实验报告需要反复手写 IP 汇总表与配置说明。
+网络工程专业学生在学习《计算机网络》《路由与交换技术》时，长期面临五个真实痛点：
 
-**NetLab AI 的核心解法**：在浏览器内构建纯 TypeScript **确定性网络协议仿真引擎**，让“AI 生成 / 识图建网”必须先经过引擎真实跑通去程 + 回程发包验真与自动纠错，再渲染到浅色工程图纸画布，并一键导出真机 CLI 与 A4 白底实验报告。
+1. **传统桌面仿真软件门槛高**：华为 eNSP 在 Windows 11 下频繁报错（Error 40、VirtualBox 兼容问题），Packet Tracer 安装包臃肿且全黑框敲命令，新手排查"为什么 Ping 不通"成本极高。
+2. **通用大模型直接建网存在"协议幻觉"**：直接让 LLM 生成拓扑与配置，极易遗漏回程路由、写反 ACL 规则顺序、漏配 Trunk 放行 VLAN 或把单臂路由 IP 配在物理口，表面看似合理实则根本不通。
+3. **包到底死在哪一跳说不清**：传统工具只给一句 `Request timed out`，没有逐跳的 MAC / VLAN / TTL / NAT 结构化证据。
+4. **排障全靠玄学经验，没有盲排训练**：保姆级提示看多了，真到机房现场还是不会查；学生做错一道题就翻篇，反复栽在同一个坑里。
+5. **实验报告交付繁琐**：传统工具截图黑底且缺乏证据链，整理实验报告需要反复手写 IP 汇总表与配置说明。
+
+**NetLab AI 的核心解法**：在浏览器内构建纯 TypeScript **确定性网络协议仿真引擎**，让"AI 生成 / 识图建网"必须先经过引擎真实跑通去程 + 回程发包验真与自动纠错，再渲染到浅色工程图纸画布；并在此之上构建盲排考场、AI 幻觉猎手、错题画像三套教学闭环模块。
 
 ---
 
@@ -33,46 +37,77 @@
 
 ---
 
-## 核心技术亮点
+## v1.0 → v3.0 演进对比
 
-1. **纯前端确定性协议仿真引擎（`src/engine/simulator.ts`）**
-   - 完整模拟 **去程 + 回程** `ICMP` 逐跳转发，内置 TTL 防环机制；
-   - 支持同/跨网段判定、二层 Access/Trunk VLAN 放行校验、dot1q 单臂路由子接口、静态路由最长前缀匹配（LPM）、单区域 Dijkstra **OSPF 最短路径收敛**、路由器出入向 **ACL 逐条匹配与隐式拒绝**；
-   - 每次丢包均同时输出**大白话诊断结论**、**底层协议证据**与**结构化修复补丁**（`fixSuggestion`）。
-2. **闭环自动修复执行器（`src/engine/fixApplier.ts`）**
-   - 支持 9 类确定性配置补丁（补 Trunk VLAN、调整 ACL 顺序并重排规则编号、补全单臂路由子接口、补静态/默认路由、穿透交换机自动推断并补全网关、开启 OSPF 等），修复后重跑仿真可真实变通。
-3. **多模态「识图建网 × 防幻觉验真」（`src/engine/aiVision.ts` + `src/ui/AiLabModal.tsx`）**
-   - 支持上传 / 拖拽 / `Ctrl+V` 粘贴拓扑草图，内置免 Key 保底样例，并支持接入 OpenAI 兼容多模态视觉接口（API Key 仅保存在浏览器 `localStorage`）；
-   - 模型返回的 JSON 经 `parseModelTopology` 严格清洗后，强制走 `simulatePing` 验真 + `repairUntilGreen` 多轮自动纠错，彻底拦截 AI 协议幻觉。
-4. **工程交付物直通真机与实验报告（`cliExporter.ts` + `reportBuilder.ts`）**
-   - 一键导出 **华为 eNSP** 与 **思科 Cisco IOS** 标准配置命令；
-   - 一键生成白底 **A4 排障实验报告 HTML**（含拓扑 SVG 简图、端口/IP/VLAN 汇总表、逐跳证据与配置摘要），支持直接打印存 PDF。
-5. **8 大经典网工教学与闯关场景 + 30 秒自动导览**
-   - 覆盖同/跨网段、Trunk 隔离、单臂路由、OSPF 三角收敛、ACL 写反、有去无回、缺网关+缺子接口复合故障等场景，支持画布自由选点 Ping 与实时可视化改配；
-   - 兼容桌面端（`1280×720`）与移动端（`390×844`）。
+| 维度 | v1.0（Stage 1–4） | v3.0（Stage 5–9，当前） |
+| :--- | :--- | :--- |
+| **单元测试** | 53 条 | **156 条**（×2.9，9 个测试文件） |
+| **仿真深度** | 静态拓扑 + 去/回程 Ping 引擎 | + 链路断线/恢复、OSPF 实时重收敛、**实时 RIB 路由表透视**、出口 Easy IP/PAT NAT、Wireshark 级逐跳报文头 |
+| **排障方式** | 动画 + 大白话结论 + 一键修复 | + **盲排考场**（确定性故障注入 seed 可复现、隐藏保姆提示、考试计时、阶梯提示扣分、提交验通判分） |
+| **配置能力** | 表单配置 + CLI 导出 | + **8 条工程级 Code Review 静态审查**（致命/警告/建议 + 健康度评分）+ **华为 VRP / 思科 IOS 双厂商交互 CLI 默写终端**（缩写、`?` 帮助、`Tab` 补全、敲错真机报错、写命令实时联动画布） |
+| **AI 定位** | 识图建网 + 防幻觉验真（被动纠错） | + **AI 幻觉猎手**（5 道挑战题，训练学生给 AI 找茬，答错入错题本） |
+| **学习闭环** | 无 | + **错题本 + 5 维能力雷达画像**（路由 / VLAN / ACL / OSPF / NAT 与网关，localStorage 持久化，错题回放一键重做） |
+| **场景** | 8 大教学/闯关 | 9 大经典场景（新增「缺出口 NAT」救火关） |
+| **分享** | 无 | `#topo=` 零后端 URL 分享 + hashchange 同标签页还原 |
+| **自动导览** | 4 步（30 秒） | **6 步高光串演（约 62 秒）**，用户任何手动操作立即接管交还控制权 |
+
+---
+
+## 五大核心创新模块
+
+### 1. 确定性去程 + 回程协议引擎（`src/engine/simulator.ts` & `fixApplier.ts`）
+不同于"让大模型猜结果"的玩具 Demo，本项目用纯 TypeScript 实现了确定性的协议状态机：
+- 完整仿真 **去程 + 回程 `ICMP` 逐跳转发**，带 TTL 防环保护；
+- 覆盖 **IPv4/CIDR 子网判定、Access/Trunk VLAN 标签校验、dot1q 单臂路由子接口、静态路由最长前缀匹配（LPM）、单区域 Dijkstra OSPF 最短路径收敛与断线实时重收敛、路由器出入向 ACL 逐条匹配与末尾隐式拒绝、出口 Easy IP/PAT NAT**；
+- 每次丢包同步输出**大白话解释** + **底层 Wireshark 级报文头证据（MAC/VLAN/TTL/NAT）** + **实时 RIB 路由表透视** + **10 类结构化修复补丁**，点击「一键修复并重测」即可真实修通并亮出「已通关」徽章。
+
+### 2. 核心壁垒：多模态「识图建网 × 防幻觉验真」（`src/engine/aiVision.ts`）
+支持上传 / 拖拽 / `Ctrl+V` 粘贴拓扑草图与补充文字需求，通过三步流水线彻底拦住 AI 幻觉：
+1. **AI / 识图初版提取**：内置 3 个自然语言模板与 2 个免 Key 保底手绘识图样例（同时支持在高级区填入自备 OpenAI 兼容视觉 API Key，密钥仅存本地 `localStorage`）；
+2. **确定性引擎静默验真**：返回 JSON 先经 `parseModelTopology` 结构清洗，再强制跑 `simulatePing()`，当场标红揪出真实丢包位置与证据；
+3. **多轮自动纠错闭环**：调用 `repairUntilGreen()` 连续打补丁复测直到双向全绿，再让用户对比加载"幻觉版"或"修复版"上画布。
+
+### 3. 配置 Code Review × 真机感 CLI 默写终端（`configReviewer.ts` & `cliInterpreter.ts`）
+- **8 条工程级静态协议审查**（`configReviewer.ts`）：像 GitHub PR Review 一样按致命/警告/建议分级审配置，输出 100 分制健康度；拓扑变化自动重算，右侧 Tab 显示问题数量角标，点击问题卡片自动选中对应设备并滚动高亮；
+- **双厂商交互 CLI 终端**（`cliInterpreter.ts`）：完整支持华为 VRP 与思科 IOS 双语法分层状态机，命令缩写、`?` 上下文帮助、`Tab` 自动补全、真实报错提示；只读查表命令与写配置命令全部与 `cliExporter.ts` 100% 对齐，写命令实时刷新画布、RIB、Code Review 与发包诊断。
+
+### 4. 盲排考场 × AI 幻觉猎手（`faultInjector.ts` & `hallucinationHunter.ts`）
+- **盲排故障注入考场**：`injectRandomFaults()` 基于健康拓扑确定性注入 1~2 处隐蔽组合故障（删默认网关 / 颠倒 ACL 顺序 / 漏放 Trunk VLAN / 删回程静态路由 / 模拟物理断线 / 关掉出口 NAT），同 seed 完全可复现；开启后隐藏保姆级丢包气泡与一键修复，显示考试计时器、阶梯提示（每次查看扣 10 分）、排障工具箱（一键打开 CLI 终端执行 `ping`/`tracert`/`display ip routing-table`）与「提交验通」判分按钮；
+- **AI 幻觉猎手**：内置 5 道精选「AI 生成的带坑配置」挑战题，学生用发包、RIB、配置审查或 CLI 查表定位后，选择「哪台设备藏了幻觉」与「哪种协议幻觉」提交作答；答对 +10 分展示完整因果链，答错 -5 分自动记入错题本。
+
+### 5. 错题本 × 5 维能力雷达画像（`learningProfile.ts` & `LearningProfileModal.tsx`）
+- `localStorage` 持久化记录：发包诊断丢包类型、盲排求助/失败、幻觉猎手误报、排障过程中点击无关设备次数；
+- 计算 5 维能力分（0~100）：**路由、VLAN、ACL、OSPF、NAT 与网关**，并生成大白话薄弱点诊断文案（例如"你 60% 的失误集中在 ACL 顺序与回程路由"）；
+- 纯 SVG 雷达图 + 错题回放列表（点击「重做此题」自动切回对应场景或考题）+ 「加载演示画像 / 切回我的记录」一键切换，方便评委 1 秒看到完整画像效果。
 
 ---
 
 ## 技术栈与架构
 
-- **前端框架**：React 18 + TypeScript + Vite
+- **前端框架**：React 19 + TypeScript + Vite
 - **拓扑画布**：`@xyflow/react`（自定义设备节点 `DeviceNode` 与 SVG `animateMotion` 发光包点连线 `PacketEdge`）
 - **样式与图标**：Tailwind CSS（浅色工程图纸风） + `lucide-react`
-- **自动化测试**：Vitest（`53/53` 单元测试覆盖仿真引擎、修复执行器、8 大场景、识图清洗闭环与报告生成）
+- **自动化测试**：Vitest（`156/156` 单元测试覆盖仿真引擎、修复执行器、9 大场景、识图清洗闭环、断线重收敛、NAT、Code Review、CLI 解释器、故障注入、幻觉猎手、学习画像与报告生成）
 
 ```text
 src/
-├── engine/                 # 纯 TypeScript 协议引擎与交付物生成器（核心壁垒）
-│   ├── types.ts            # 设备、接口、链路、ACL/路由、TraceStep 数据模型
+├── engine/                 # 纯 TypeScript 协议引擎与教学闭环模块（核心壁垒）
+│   ├── types.ts            # 设备、接口、链路、ACL/路由、PacketSnapshot、RouteTableRow 数据模型
 │   ├── ip.ts               # IPv4 / CIDR / 子网掩码与通配符计算
-│   ├── simulator.ts        # 去程+回程逐跳协议仿真引擎
-│   ├── fixApplier.ts       # 9 类结构化修复补丁执行器
-│   ├── cliExporter.ts      # 华为 eNSP / 思科 CLI 导出器
-│   ├── aiVision.ts         # 识图 JSON 清洗、多模态 Prompt 与闭环纠错
+│   ├── simulator.ts        # 去程+回程逐跳协议仿真引擎（OSPF 重收敛 / RIB / NAT / 逐跳报文）
+│   ├── fixApplier.ts       # 10 类结构化修复补丁执行器
+│   ├── cliExporter.ts      # 华为 VRP / 思科 IOS 配置导出器（含 NAT overload、ACL 号段映射）
+│   ├── configReviewer.ts   # 8 条工程级静态协议审查规则
+│   ├── cliInterpreter.ts   # 华为 VRP / 思科 IOS 双厂商分层 CLI 解释器
+│   ├── faultInjector.ts    # 盲排考场确定性故障注入（mulberry32，seed 可复现）
+│   ├── hallucinationHunter.ts # AI 幻觉猎手 5 道挑战题与判分
+│   ├── learningProfile.ts  # 错题本与 5 维能力雷达（localStorage 持久化）
+│   ├── aiVision.ts         # 识图 JSON 清洗、多模态 Prompt 与 repairUntilGreen 闭环纠错
 │   ├── reportBuilder.ts    # 白底 A4 实验报告 HTML 生成器
-│   └── __tests__/          # 53 个 Vitest 单元测试
-├── scenarios/              # 8 大教学/闯关预设场景与 AI 幻觉模板
-└── ui/                     # React Flow 画布、动画连线、诊断/配置面板与弹窗
+│   ├── shareCodec.ts       # #topo= 零后端 URL 分享与 JSON 导入导出
+│   └── __tests__/          # 9 个测试文件 / 156 条 Vitest 单元测试
+├── scenarios/              # 9 大教学/闯关预设场景与 AI 幻觉模板
+└── ui/                     # React Flow 画布、动画连线、诊断/配置/审查面板、CLI 终端与弹窗
 ```
 
 ---
@@ -86,7 +121,7 @@ npm install
 # 启动本地开发服务器
 npm run dev
 
-# 运行全部 53 个单元测试
+# 运行全部 156 个单元测试
 npm test
 
 # TypeScript 类型检查与生产构建
@@ -97,4 +132,5 @@ npm run build
 
 ## 开发复盘与踩坑记录
 
-完整的分阶段开发台账、实机 QA 问题与根因复盘见：[DEV_LOG.md](DEV_LOG.md)。
+完整的分阶段开发台账（Stage 1–9）、12 张真机踩坑现场截图与根因复盘见：[DEV_LOG.md](DEV_LOG.md)。
+参赛帖与演示脚本见：[docs/forum-submission-post.md](docs/forum-submission-post.md)、[docs/demo-video-script.md](docs/demo-video-script.md)。

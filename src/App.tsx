@@ -120,6 +120,8 @@ export default function App() {
   // 30 秒体验导览
   const [tourActive, setTourActive] = useState(false);
   const [tourIdx, setTourIdx] = useState(-1);
+  // 导览 Step ④：跳转前高亮的那条审查问题
+  const [tourHighlightIssueId, setTourHighlightIssueId] = useState<string | undefined>(undefined);
   // AI 建网弹窗是否需要「打开即自动跑流水线」（导览 Step 4 用）
   const [aiLabAutoRun, setAiLabAutoRun] = useState(false);
   // 分享链接 / JSON 导入后的可关闭轻量提示
@@ -155,6 +157,9 @@ export default function App() {
   // 供定时器回调读取最新场景 id
   const activeScenarioIdRef = useRef<string>(activeScenarioId);
   activeScenarioIdRef.current = activeScenarioId;
+  // 自动导览期间不写错题画像（演示丢包不应污染用户真实记录）
+  const tourActiveRef = useRef(false);
+  tourActiveRef.current = tourActive;
 
   // 初始化画布
   useEffect(() => {
@@ -178,13 +183,16 @@ export default function App() {
     );
   }, [topology, anim, setNodes]);
 
-  // 页面首次加载：地址栏若带有效的 #topo= 分享片段，自动还原拓扑（含断线状态与源目 IP）
-  useEffect(() => {
-    let cancelled = false;
+  // 地址栏 #topo= 分享片段 → 还原拓扑（含断线状态与源目 IP）
+  // 首次加载与 hash 变化（把分享链接粘到当前标签页地址栏）都要处理
+  const hashLoadTokenRef = useRef(0);
+  const loadTopologyFromHash = useCallback(() => {
     const hash = window.location.hash;
     if (!hash || !hash.includes('topo=')) return;
+    hashLoadTokenRef.current += 1;
+    const token = hashLoadTokenRef.current;
     void decodeTopologyFromHash(hash).then((payload) => {
-      if (cancelled || !payload) return;
+      if (token !== hashLoadTokenRef.current || !payload) return;
       const topo = payload.topology;
       setTopology(topo);
       setResult(null);
@@ -201,10 +209,17 @@ export default function App() {
       if (payload.dstIp) setDstIp(payload.dstIp);
       setShareNotice('已从分享链接加载拓扑');
     });
-    return () => {
-      cancelled = true;
-    };
   }, []);
+
+  useEffect(() => {
+    loadTopologyFromHash();
+    window.addEventListener('hashchange', loadTopologyFromHash);
+    return () => {
+      window.removeEventListener('hashchange', loadTopologyFromHash);
+      // 卸载后丢弃还在路上的解码结果
+      hashLoadTokenRef.current += 1;
+    };
+  }, [loadTopologyFromHash]);
 
   // 监听视口宽度，驱动窄屏响应式布局
   useEffect(() => {
@@ -225,9 +240,26 @@ export default function App() {
     tourTimersRef.current = [];
   }, []);
 
+  // 停止导览：清定时器、收进度条，保留当前画面交给用户接管
+  const stopTour = useCallback(() => {
+    clearTourTimers();
+    clearDiagTimers();
+    tourActiveRef.current = false;
+    setTourActive(false);
+    setTourIdx(-1);
+    setAiLabAutoRun(false);
+    setTourHighlightIssueId(undefined);
+  }, [clearDiagTimers, clearTourTimers]);
+
+  // 导览期间用户一旦手动操作，立即停止导览把控制权交还用户（避免定时器覆盖用户操作）
+  const takeOver = useCallback(() => {
+    if (tourActiveRef.current) stopTour();
+  }, [stopTour]);
+
   // 一键「断线 / 恢复」：切换链路 disabled 并清空过期的诊断高亮，方便立即重测
   const handleToggleLinkDisabled = useCallback(
     (linkId: string) => {
+      takeOver();
       clearDiagTimers();
       setTopology((prev) => ({
         ...prev,
@@ -240,7 +272,7 @@ export default function App() {
       setPlayingIndex(-1);
       setConclusionRevealed(false);
     },
-    [clearDiagTimers],
+    [clearDiagTimers, takeOver],
   );
 
   // 同步包点状态、断线状态与断线按钮到边 data
@@ -311,8 +343,8 @@ export default function App() {
       setResult(r);
       setRightTab('diag');
 
-      // 错题画像：记录发包诊断命中的丢包类型（盲排考场内不记录，避免剧透）
-      if (!r.success && r.failure && !examRef.current) {
+      // 错题画像：记录发包诊断命中的丢包类型（盲排考场与自动导览内不记录，避免剧透 / 污染真实画像）
+      if (!r.success && r.failure && !examRef.current && !tourActiveRef.current) {
         const kind = r.failure.fixSuggestion?.kind ?? 'check-ip-config';
         recordMistake({
           source: 'diagnosis',
@@ -358,6 +390,7 @@ export default function App() {
   const handleApplyFix = useCallback(
     (step: TraceStep) => {
       if (!step.fixSuggestion) return;
+      takeOver();
       setApplying(true);
       clearDiagTimers();
       const next = applyFix(topology, step.fixSuggestion);
@@ -369,7 +402,7 @@ export default function App() {
       }, 50);
       diagTimersRef.current.push(t);
     },
-    [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers],
+    [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers, takeOver],
   );
 
   // 切换到某个预设场景（自动填入预设源目；重置时自动恢复所有被断开的链路）
@@ -391,6 +424,7 @@ export default function App() {
 
   // 导入拓扑 JSON：还原到主画布
   const handleImportTopology = (payload: SharePayload) => {
+    takeOver();
     clearDiagTimers();
     setTopology(payload.topology);
     setResult(null);
@@ -410,6 +444,7 @@ export default function App() {
 
   // AI 验真弹窗：把某套拓扑加载到主画布
   const handleLoadTopology = (topo: Topology, src: string, dst: string) => {
+    takeOver();
     clearDiagTimers();
     setTopology(topo);
     setResult(null);
@@ -424,12 +459,14 @@ export default function App() {
 
   // 重置场景
   const handleReset = () => {
+    takeOver();
     const preset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId) ?? DEFAULT_PRESET;
     applyScenario(preset);
   };
 
   // 新增设备
   const handleAddDevice = (type: DeviceType) => {
+    takeOver();
     // 取当前节点最大 y，向下方空白区偏移，避免压住连线中心
     const maxY = topology.devices.reduce((acc, d) => Math.max(acc, d.position.y), 0);
     const device = makeDevice(type, maxY);
@@ -441,6 +478,7 @@ export default function App() {
   // 拉线连接
   const onConnect = useCallback(
     (conn: Connection) => {
+      takeOver();
       setEdges((eds) =>
         addEdge(
           { ...conn, label: 'auto', style: { stroke: '#94A3B8', strokeWidth: 1.5 } },
@@ -476,11 +514,12 @@ export default function App() {
         };
       });
     },
-    [setEdges, setTopology],
+    [setEdges, setTopology, takeOver],
   );
 
   // 节点点击选中
   const onNodeClick = useCallback((_: unknown, node: FlowNode) => {
+    takeOver();
     setSelectedDeviceId(node.id);
     setRightTab('config');
     // 盲排考场：点开与故障无关的设备会计入错题画像
@@ -492,7 +531,7 @@ export default function App() {
         dimension: dimensionOfFaultKind(current.faults[0]?.kind ?? ''),
       });
     }
-  }, []);
+  }, [takeOver]);
 
   const selectedDevice = useMemo(
     () => topology.devices.find((d) => d.id === selectedDeviceId) ?? null,
@@ -501,12 +540,13 @@ export default function App() {
 
   const updateSelectedDevice = useCallback(
     (next: Device) => {
+      takeOver();
       setTopology((prev) => ({
         ...prev,
         devices: prev.devices.map((d) => (d.id === next.id ? next : d)),
       }));
     },
-    [],
+    [takeOver],
   );
 
   // 配置 Code Review：拓扑一变就重新静态审查，Tab 角标实时刷新
@@ -515,6 +555,7 @@ export default function App() {
   // CLI 写配置命令：同步画布拓扑，并清掉过期的诊断高亮，方便立即重测
   const handleUpdateTopology = useCallback(
     (next: Topology) => {
+      takeOver();
       clearDiagTimers();
       setTopology(next);
       setResult(null);
@@ -522,14 +563,15 @@ export default function App() {
       setPlayingIndex(-1);
       setConclusionRevealed(false);
     },
-    [clearDiagTimers],
+    [clearDiagTimers, takeOver],
   );
 
   // 点击审查问题卡片：选中对应设备并切到「设备配置」Tab
   const handleSelectIssue = useCallback((issue: ConfigReviewIssue) => {
+    takeOver();
     setSelectedDeviceId(issue.deviceId);
     setRightTab('config');
-  }, []);
+  }, [takeOver]);
 
   // ============================================================
   // 盲排故障注入考场
@@ -655,6 +697,7 @@ export default function App() {
   // 排障工具箱：一键打开选中设备的 CLI 终端并执行诊断命令
   const runToolboxCommand = useCallback(
     (huawei: string, cisco: string) => {
+      takeOver();
       const targetId = selectedDeviceId ?? srcDeviceId;
       if (!targetId) return;
       setSelectedDeviceId(targetId);
@@ -662,7 +705,7 @@ export default function App() {
       if (isMobile) setMobilePanel('right');
       setPendingCli({ id: Date.now(), huawei, cisco });
     },
-    [isMobile, selectedDeviceId, srcDeviceId],
+    [isMobile, selectedDeviceId, srcDeviceId, takeOver],
   );
 
   // AI 幻觉猎手作答：答对记成功，答错自动记入错题本
@@ -683,6 +726,7 @@ export default function App() {
   // 错题本「重做此题」：切回对应场景或幻觉猎手挑战题
   const handleRetryMistake = useCallback(
     (mistake: MistakeRecord) => {
+      takeOver();
       setShowProfile(false);
       if (mistake.challengeId) {
         setAiLabTab('hunter');
@@ -696,7 +740,7 @@ export default function App() {
       if (examOn) exitExam();
       applyScenario(preset);
     },
-    [examOn, exitExam],
+    [examOn, exitExam, takeOver],
   );
 
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
@@ -704,20 +748,14 @@ export default function App() {
   // ============================================================
   // 30 秒体验自动导览
   // ============================================================
-  const stopTour = useCallback(() => {
-    clearTourTimers();
-    clearDiagTimers();
-    setTourActive(false);
-    setTourIdx(-1);
-    setAiLabAutoRun(false);
-  }, [clearTourTimers, clearDiagTimers]);
-
   // 串演收尾：只清定时器，保留最后停留的弹窗交给用户继续体验
   const finishTour = useCallback(() => {
     clearTourTimers();
+    tourActiveRef.current = false;
     setTourActive(false);
     setTourIdx(-1);
     setAiLabAutoRun(false);
+    setTourHighlightIssueId(undefined);
   }, [clearTourTimers]);
 
   const startTour = useCallback(() => {
@@ -727,8 +765,11 @@ export default function App() {
     setShowAiLab(false);
     setShowProfile(false);
     setPendingCli(null);
+    setShareNotice(null);
+    setTourHighlightIssueId(undefined);
     const preset = DEFAULT_PRESET;
     applyScenario(preset);
+    tourActiveRef.current = true;
     setTourActive(true);
     setTourIdx(0);
 
@@ -763,7 +804,7 @@ export default function App() {
         ...ospf.topology,
         links: ospf.topology.links.map((link) => (isR1R3Link(link) ? { ...link, disabled: true } : link)),
       };
-      // 先让画布切到 OSPF 拓扑，再剪断主链路并选中 R1 展示 RIB
+      // 先让画布切到 OSPF 拓扑，再剪断主链路并选中 R1 展示 RIB（RIB 停留 3.5 秒后再发包）
       later(() => {
         setTopology(cutTopo);
         setSelectedDeviceId('r1');
@@ -772,20 +813,25 @@ export default function App() {
       }, 500);
       later(() => {
         runDiagnosis(cutTopo, ospf.srcDeviceId, ospf.dstIp);
-      }, 2500);
+      }, 4000);
     }, 13000);
 
-    // Step ④：配置 Code Review → 点问题卡片跳到对应设备 → CLI 终端查表
+    // Step ④：配置 Code Review → 高亮问题卡片 → 跳到对应设备 → CLI 终端查表
     later(() => {
       setTourIdx(3);
       setRightTab('review');
       if (isMobile) setMobilePanel('right');
+      let target: ConfigReviewIssue | undefined;
       later(() => {
         const topo = topologyRef.current;
         const issues = reviewTopologyConfig(topo).issues;
-        const target =
+        target =
           issues.find((issue) => topo.devices.some((d) => d.id === issue.deviceId && d.type === 'router')) ??
           issues[0];
+        setTourHighlightIssueId(target?.id);
+      }, 1200);
+      later(() => {
+        const topo = topologyRef.current;
         setSelectedDeviceId(
           target?.deviceId ??
             topo.devices.find((d) => d.type === 'router')?.id ??
@@ -793,11 +839,12 @@ export default function App() {
             null,
         );
         setRightTab('config');
+        setTourHighlightIssueId(undefined);
       }, 2600);
       later(() => {
         setPendingCli({ id: Date.now(), huawei: 'display ip routing-table', cisco: 'show ip route' });
       }, 5200);
-    }, 23000);
+    }, 25000);
 
     // Step ⑤：AI 建网验真 3 步流水线 → 切到 AI 幻觉猎手挑战题
     later(() => {
@@ -806,10 +853,10 @@ export default function App() {
       setAiLabTab('verify');
       setAiLabChallengeId(undefined);
       setShowAiLab(true);
-    }, 34000);
+    }, 36000);
     later(() => {
       setAiLabTab('hunter');
-    }, 41000);
+    }, 43000);
 
     // Step ⑥：错题画像 → 导出 A4 实验报告
     later(() => {
@@ -817,14 +864,14 @@ export default function App() {
       setShowAiLab(false);
       setAiLabAutoRun(false);
       setShowProfile(true);
-    }, 48000);
+    }, 50000);
     later(() => {
       setShowProfile(false);
       setShowCli(true);
-    }, 54000);
+    }, 56000);
     later(() => {
       finishTour();
-    }, 60000);
+    }, 62000);
   }, [examOn, exitExam, finishTour, isMobile, runDiagnosis]);
 
   const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
@@ -848,6 +895,7 @@ export default function App() {
           value={activeScenarioId}
           aria-label="选择实验场景"
           onChange={(e) => {
+            takeOver();
             const preset = SCENARIO_PRESETS.find((p) => p.id === e.target.value);
             if (preset) applyScenario(preset);
           }}
@@ -884,26 +932,27 @@ export default function App() {
           ) : (
             <button
               onClick={startTour}
+              title="6 步高光串演，约 1 分钟；期间手动操作会自动接管"
               className="flex items-center gap-1.5 whitespace-nowrap rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
             >
               <Clapperboard size={12} /> 30 秒体验
             </button>
           )}
           <button
-            onClick={() => { setAiLabAutoRun(false); setAiLabTab('verify'); setAiLabChallengeId(undefined); setShowAiLab(true); }}
+            onClick={() => { takeOver(); setAiLabAutoRun(false); setAiLabTab('verify'); setAiLabChallengeId(undefined); setShowAiLab(true); }}
             className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
           >
             <Sparkles size={12} /> AI 建网验真
           </button>
           {/* 顶栏唯一新增的紧凑按钮 */}
           <button
-            onClick={() => setShowProfile(true)}
+            onClick={() => { takeOver(); setShowProfile(true); }}
             className="flex items-center gap-1 whitespace-nowrap rounded border border-line bg-white px-2 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
           >
             📊 错题画像
           </button>
           <button
-            onClick={() => runDiagnosis(topology, srcDeviceId, dstIp)}
+            onClick={() => { takeOver(); runDiagnosis(topology, srcDeviceId, dstIp); }}
             className="flex items-center gap-1.5 whitespace-nowrap rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover"
           >
             <Play size={12} /> 发包诊断
@@ -915,7 +964,7 @@ export default function App() {
             <RotateCcw size={12} /> 重置
           </button>
           <button
-            onClick={() => setShowCli(true)}
+            onClick={() => { takeOver(); setShowCli(true); }}
             className="flex items-center gap-1.5 whitespace-nowrap rounded border border-line bg-white px-2.5 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
           >
             <Download size={12} /> 导出 / 报告
@@ -943,7 +992,9 @@ export default function App() {
           <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
             <span className="font-semibold text-ink">▶ {TOUR_STEPS[tourIdx].label}</span>
             <span className="min-w-0 break-words text-ink-muted">· {TOUR_STEPS[tourIdx].hint}</span>
-            <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-ink-faint">{progressPct}%</span>
+            <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-ink-faint">
+              第 {tourIdx + 1}/{TOUR_STEPS.length} 步 · {progressPct}%
+            </span>
           </div>
           <div className="h-1 overflow-hidden rounded bg-line">
             <div className="h-full bg-warn transition-all" style={{ width: `${progressPct}%` }} />
@@ -956,13 +1007,13 @@ export default function App() {
         {isMobile && (
           <div className="flex shrink-0 gap-1.5 border-b border-line bg-surface p-2">
             <button
-              onClick={() => setMobilePanel((p) => (p === 'left' ? null : 'left'))}
+              onClick={() => { takeOver(); setMobilePanel((p) => (p === 'left' ? null : 'left')); }}
               className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'left' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
             >
               添加设备 / 拓扑
             </button>
             <button
-              onClick={() => setMobilePanel((p) => (p === 'right' ? null : 'right'))}
+              onClick={() => { takeOver(); setMobilePanel((p) => (p === 'right' ? null : 'right')); }}
               className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'right' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
             >
               诊断 / 配置 / 审查
@@ -994,7 +1045,7 @@ export default function App() {
               <span className="mb-0.5 block text-[10px] text-ink-faint">源设备</span>
               <select
                 value={srcDeviceId}
-                onChange={(e) => setSrcDeviceId(e.target.value)}
+                onChange={(e) => { takeOver(); setSrcDeviceId(e.target.value); }}
                 className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
               >
                 {topology.devices.map((d) => (
@@ -1006,7 +1057,7 @@ export default function App() {
               <span className="mb-0.5 block text-[10px] text-ink-faint">目标 IP</span>
               <input
                 value={dstIp}
-                onChange={(e) => setDstIp(e.target.value)}
+                onChange={(e) => { takeOver(); setDstIp(e.target.value); }}
                 className="w-full rounded border border-line bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums text-ink focus:border-brand focus:outline-none"
               />
             </label>
@@ -1020,7 +1071,7 @@ export default function App() {
                 <input
                   type="checkbox"
                   checked={examOn}
-                  onChange={(e) => (e.target.checked ? startExam(examCount) : exitExam())}
+                  onChange={(e) => { takeOver(); if (e.target.checked) startExam(examCount); else exitExam(); }}
                 />
                 开启
               </label>
@@ -1040,7 +1091,7 @@ export default function App() {
                   </select>
                 </label>
                 <button
-                  onClick={() => startExam(examCount)}
+                  onClick={() => { takeOver(); startExam(examCount); }}
                   className="w-full rounded bg-brand px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover"
                 >
                   出题并开考
@@ -1185,19 +1236,19 @@ export default function App() {
         <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full border-t' : 'w-[340px] shrink-0 border-l'}`}>
           <div className="flex border-b border-line">
             <button
-              onClick={() => setRightTab('diag')}
+              onClick={() => { takeOver(); setRightTab('diag'); }}
               className={`flex-1 py-2 text-xs ${rightTab === 'diag' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
             >
               逐跳诊断
             </button>
             <button
-              onClick={() => setRightTab('config')}
+              onClick={() => { takeOver(); setRightTab('config'); }}
               className={`flex-1 py-2 text-xs ${rightTab === 'config' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
             >
               设备配置
             </button>
             <button
-              onClick={() => setRightTab('review')}
+              onClick={() => { takeOver(); setRightTab('review'); }}
               className={`flex min-w-0 flex-1 items-center justify-center gap-1 py-2 text-xs ${rightTab === 'review' ? 'border-b-2 border-brand font-semibold text-brand' : 'text-ink-muted'}`}
             >
               <span className="whitespace-nowrap">配置审查</span>
@@ -1224,7 +1275,11 @@ export default function App() {
                 examMode={examOn}
               />
             ) : rightTab === 'review' ? (
-              <ReviewPanel report={reviewReport} onSelectIssue={handleSelectIssue} />
+              <ReviewPanel
+                report={reviewReport}
+                onSelectIssue={handleSelectIssue}
+                highlightIssueId={tourHighlightIssueId}
+              />
             ) : (
               <ConfigPanel
                 device={selectedDevice}

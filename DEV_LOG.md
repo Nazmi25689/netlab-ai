@@ -205,7 +205,13 @@
 
 ## 9. 截稿（2026-12-25）前终极交卷清单
 
-1. **过程留痕补齐**：提取 Stage 5–9 的 TRAE Session ID 与过程截图归档至 `docs/trae-process/`；
-2. **文档与参赛帖升级**：同步升级 `README.md` 与 `docs/forum-submission-post.md` 到 v3.0（156 单测、v1→v3 进化对比表、5 大创新拆解与全部 Session ID），更新至 TRAE 社区参赛帖；
-3. **新版演示视频（可选）**：如需展示盲排/CLI/Code Review/雷达图，可录制新版操作视频并配音加字幕；
-4. **GitHub 开源求职**：12 月 25 日截稿后将 `Nazmi25689/netlab-ai` 从 `Private` 转为 `Public` 并 Pin 到主页。
+**时间轴（12/12 起，剩 13 天）**：
+
+1. ~~**文档与参赛帖升级**~~（2026-12-12 已完成）：`README.md` 与 `docs/forum-submission-post.md` 已升级到 v3.0（156 单测、9 场景、v1→v3 进化对比表、5 大创新拆解、9 阶段会话台账）；`docs/demo-video-script.md` 已按 6 步高光脚本重写为 90 秒新版；
+2. **过程留痕补齐（12/15 前）**：在 Trae CN 内逐个提取 Stage 5–9 的 TRAE Session ID（双击回复气泡旁 TRAE 头像图标复制），截过程图存 `docs/trae-process/05~09.png`，回填进 `forum-submission-post.md` 第七节【待提取】占位与本表；
+3. **重录新版演示视频（12/16–12/18）**：按 `docs/demo-video-script.md` 90 秒脚本录制，必须露脸：盲排考场计时+提示扣分、CLI 终端敲 `display ip routing-table`、配置 Code Review 问题卡片、错题雷达图；录完替换 `docs/NetLab-AI-演示视频成片.mp4`；
+4. **v3.0 功能截图补截（12/17 前）**：配置 Code Review 面板 / CLI 默写终端 / 盲排考场 / AI 幻觉猎手 / 错题画像雷达图共 5 张，存入 `docs/showcase/` 并替换参赛帖占位行；
+5. **文案与观感校对（12/18）**：导览按钮「30 秒体验」文案与实际约 62 秒不符，改为「60 秒看亮点」（title 里保留说明）；全站版本号 v3.0 核对；
+6. **重新部署 + 全量回归（12/19）**：`npm test` 156/156 + `tsc --noEmit` + `build` + 无头 Edge 1280×720 / 390×844 双分辨率实测，确认线上 bundle 刷新；
+7. **社区参赛帖正式发布（12/21–12/22）**：按 `docs/forum-submission-post.md` 发帖，18 张图全部替换占位行，视频传 B 站贴链接；
+8. **GitHub 开源求职（12/25 截稿日）**：将 `Nazmi25689/netlab-ai` 从 `Private` 转为 `Public` 并 Pin 到主页。

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import type {
   ConfigIssueSeverity,
@@ -10,6 +10,8 @@ interface Props {
   report: ConfigReviewReport;
   /** 点击问题卡片：选中对应设备并切到「设备配置」Tab */
   onSelectIssue: (issue: ConfigReviewIssue) => void;
+  /** 自动导览：跳转前高亮的那条问题（描边 + 滚入可视区） */
+  highlightIssueId?: string;
 }
 
 const SEVERITY_META: Record<
@@ -42,8 +44,14 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
   { key: 'info', label: '建议' },
 ];
 
-export default function ReviewPanel({ report, onSelectIssue }: Props) {
+export default function ReviewPanel({ report, onSelectIssue, highlightIssueId }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
+  const highlightRef = useRef<HTMLButtonElement | null>(null);
+
+  // 导览高亮时把目标卡片滚进可视区
+  useEffect(() => {
+    highlightRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [highlightIssueId]);
 
   const visible = useMemo(
     () => (filter === 'all' ? report.issues : report.issues.filter((issue) => issue.severity === filter)),
@@ -117,11 +125,15 @@ export default function ReviewPanel({ report, onSelectIssue }: Props) {
       <div className="flex-1 space-y-1.5 overflow-y-auto px-2 pb-3">
         {visible.map((issue) => {
           const meta = SEVERITY_META[issue.severity];
+          const highlighted = issue.id === highlightIssueId;
           return (
             <button
               key={issue.id}
+              ref={highlighted ? highlightRef : undefined}
               onClick={() => onSelectIssue(issue)}
-              className="block w-full overflow-hidden rounded-md border border-line bg-white text-left transition-colors hover:border-brand"
+              className={`block w-full overflow-hidden rounded-md border bg-white text-left transition-colors hover:border-brand ${
+                highlighted ? 'border-brand ring-2 ring-brand/40' : 'border-line'
+              }`}
             >
               <div className="flex">
                 <span className={`w-1 shrink-0 ${meta.bar}`} />
