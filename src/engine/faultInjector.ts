@@ -615,11 +615,24 @@ export interface ExamSession {
   hintCount: number;
   /** 已揭晓的阶梯提示 */
   revealed: ExamHint[];
+  /** 本场考试是否已写入成功记录（同一场考试只在首次通过时记一次成功） */
+  passedRecorded: boolean;
 }
 
 /** 空闲考场：没有进行中的考题 */
 export function emptyExamSession(): ExamSession {
-  return { exam: null, hintCount: 0, revealed: [] };
+  return { exam: null, hintCount: 0, revealed: [], passedRecorded: false };
+}
+
+/**
+ * 标记本场考试已写入成功记录（幂等）：
+ * - 已标记或没有进行中的考题 → 原样返回；
+ * - 否则返回新的会话对象并把 passedRecorded 置 true。
+ * UI 据此保证「同一场考试只在首次通过时记一次成功」，连续重复提交不重复入账。
+ */
+export function markExamPassRecorded(session: ExamSession): ExamSession {
+  if (!session.exam || session.passedRecorded) return session;
+  return { ...session, passedRecorded: true };
 }
 
 /**
@@ -638,7 +651,9 @@ export function submitExam(topology: Topology, session: ExamSession): ExamGrade 
  * 用于「退出考场」以及「整张拓扑被替换」（切场景 / 重置 / JSON 导入 / AI 加载 / 分享链接）时收掉原考题。
  */
 export function endExamSession(session: ExamSession): ExamSession {
-  if (!session.exam && session.hintCount === 0 && session.revealed.length === 0) return session;
+  if (!session.exam && session.hintCount === 0 && session.revealed.length === 0 && !session.passedRecorded) {
+    return session;
+  }
   return emptyExamSession();
 }
 

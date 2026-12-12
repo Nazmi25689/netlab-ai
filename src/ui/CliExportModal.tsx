@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Copy, Check, FileDown, Printer, Link2, Upload } from 'lucide-react';
 import type { PingResult, Topology } from '../engine/types';
 import { exportCli, validateTopology } from '../engine/cliExporter';
-import { buildReportHtml } from '../engine/reportBuilder';
+import { buildReportHtml, type ReportDiagnostic } from '../engine/reportBuilder';
 import { encodeTopologyToHash, parseSharePayload, type SharePayload } from '../engine/shareCodec';
 
 interface Props {
@@ -15,6 +15,8 @@ interface Props {
   /** 当前源设备 / 目标 IP，分享与导出 JSON 时一并带上 */
   srcDeviceId?: string;
   dstIp?: string;
+  /** 最近一次诊断实际使用的源目与是否命中关卡验收；报告「已通关」判定的唯一依据 */
+  diagnostic?: ReportDiagnostic | null;
   /** 导入拓扑 JSON 后回调给主画布 */
   onImportTopology?: (payload: SharePayload) => void;
   /** 打开时默认停在哪个 Tab（「30 秒体验」导览 Step ⑥ 直接停在 A4 报告） */
@@ -31,6 +33,7 @@ export default function CliExportModal({
   scenarioName,
   srcDeviceId,
   dstIp,
+  diagnostic,
   onImportTopology,
   initialTab,
   onClose,
@@ -74,6 +77,7 @@ export default function CliExportModal({
       scenarioBrief,
       topology,
       result,
+      diagnostic,
     });
     const win = window.open('', '_blank');
     if (!win) {
@@ -90,6 +94,7 @@ export default function CliExportModal({
       scenarioBrief,
       topology,
       result,
+      diagnostic,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);

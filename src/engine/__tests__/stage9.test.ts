@@ -9,11 +9,22 @@ import {
   endExamSession,
   gradeExam,
   injectRandomFaults,
+  markExamPassRecorded,
   revertFaults,
   submitExam,
   type ExamSession,
 } from '../faultInjector';
-import { BASE_SCORE, buildReport, clearProfile, diagnosisMistakeOf, loadProfile, recordMistake } from '../learningProfile';
+import {
+  BASE_SCORE,
+  buildReport,
+  clearProfile,
+  diagnosisMistakeOf,
+  dimensionOfFaultKind,
+  loadProfile,
+  recordMistake,
+  recordSuccess,
+} from '../learningProfile';
+import { buildReportHtml } from '../reportBuilder';
 import { simulatePing } from '../simulator';
 import type { Topology } from '../types';
 
@@ -141,8 +152,9 @@ describe('盲排验通回归：整张拓扑被替换时结束当前考题', () =
     const session = startExamOnDefaultPage();
     const ended = endExamSession(session);
 
-    expect(Object.keys(ended).sort()).toEqual(['exam', 'hintCount', 'revealed']);
+    expect(Object.keys(ended).sort()).toEqual(['exam', 'hintCount', 'passedRecorded', 'revealed']);
     expect(ended.exam).toBeNull();
+    expect(ended.passedRecorded).toBe(false);
   });
 });
 
@@ -334,5 +346,124 @@ describe('错题画像回归：非法目标 IP 不入错题本', () => {
 
     expect(result.success).toBe(true);
     expect(diagnosisMistakeOf(result, scenario.id)).toBeNull();
+  });
+});
+
+// ============================================================
+// 回归：A4 报告把「Ping 成功」与「关卡验收」分开（自 Ping 不写已通关）
+// ============================================================
+
+describe('A4 报告回归：只有命中关卡指定源目才写「已通关」', () => {
+  const dorm = DEFAULT_PRESET; // ⑤ 宿舍电脑连不上教务系统
+  const ownIp = dorm.topology.devices
+    .find((d) => d.id === dorm.srcDeviceId)!
+    .interfaces.find((iface) => iface.ip)!.ip!;
+
+  it('自 Ping 成功：报告展示源目与成功，但不写「已通关」', () => {
+    const result = simulatePing(dorm.topology, dorm.srcDeviceId, ownIp);
+    expect(result.success).toBe(true);
+
+    const html = buildReportHtml({
+      title: '报告',
+      topology: dorm.topology,
+      result,
+      diagnostic: { srcDeviceId: dorm.srcDeviceId, dstIp: ownIp, cleared: false },
+    });
+
+    expect(html).toContain('本次诊断双向贯通');
+    expect(html).toContain(ownIp);
+    expect(html).not.toContain('已通关');
+    expect(html).toContain('未命中当前关卡指定的验收目标');
+  });
+
+  it('命中关卡指定源目且验证通过：报告写「已通关」', () => {
+    // 先修好 ACL 再按关卡源目验通
+    const before = simulatePing(dorm.topology, dorm.srcDeviceId, dorm.dstIp);
+    const fixed = applyFix(dorm.topology, before.failure!.fixSuggestion!);
+    const result = simulatePing(fixed, dorm.srcDeviceId, dorm.dstIp);
+    expect(result.success).toBe(true);
+
+    const html = buildReportHtml({
+      title: '报告',
+      topology: fixed,
+      result,
+      diagnostic: { srcDeviceId: dorm.srcDeviceId, dstIp: dorm.dstIp, cleared: true },
+    });
+
+    expect(html).toContain('全链路双向贯通，已通关');
+  });
+
+  it('缺少 diagnostic：报告不写「已通关」，但保留逐跳证据', () => {
+    const result = simulatePing(dorm.topology, dorm.srcDeviceId, ownIp);
+    const html = buildReportHtml({ title: '报告', topology: dorm.topology, result });
+
+    expect(html).not.toContain('已通关');
+    expect(html).toContain('<table');
+  });
+
+  it('非法目标 IP：报告显示未发包，不写「已通关」', () => {
+    const result = simulatePing(dorm.topology, dorm.srcDeviceId, 'not-an-ip');
+    const html = buildReportHtml({ title: '报告', topology: dorm.topology, result, diagnostic: null });
+
+    expect(html).not.toContain('已通关');
+    expect(html).toContain('目标地址不合法');
+  });
+});
+
+// ============================================================
+// 回归：同一场盲排重复提交不重复抬升能力分
+// ============================================================
+
+describe('盲排能力分回归：同一场考试只在首次通过时记一次成功', () => {
+  it('markExamPassRecorded 幂等：已标记或空闲时原样返回', () => {
+    const idle = emptyExamSession();
+    expect(markExamPassRecorded(idle)).toBe(idle);
+
+    const running = startExamOnDefaultPage();
+    const first = markExamPassRecorded(running);
+    expect(first).not.toBe(running);
+    expect(first.passedRecorded).toBe(true);
+    expect(markExamPassRecorded(first)).toBe(first);
+  });
+
+  it('复刻 App.handleSubmitExam：连续重复提交只抬升一次能力分', () => {
+    clearProfile();
+    const session = startExamOnDefaultPage();
+    const exam = session.exam!;
+    const fixed = revertFaults(exam.faultedTopology, exam.faults);
+
+    // 复刻 handleSubmitExam 的成功入账逻辑（仅首次 passedRecorded=false 时写入）
+    const submit = (s: ExamSession): ExamSession => {
+      const grade = submitExam(fixed, s);
+      if (!grade || !grade.passed) return s;
+      if (s.passedRecorded) return s;
+      const next = markExamPassRecorded(s);
+      const dimensions = new Set(exam.faults.map((fault) => dimensionOfFaultKind(fault.kind)));
+      dimensions.forEach((dimension) => recordSuccess(dimension));
+      return next;
+    };
+
+    let s = session;
+    s = submit(s); // 第 1 次通过
+    s = submit(s); // 第 2 次
+    s = submit(s); // 第 3 次
+    s = submit(s); // 第 4 次
+
+    const profile = loadProfile();
+    const dimensions = [...new Set(exam.faults.map((fault) => dimensionOfFaultKind(fault.kind)))];
+    expect(dimensions.length).toBeGreaterThan(0);
+    for (const dimension of dimensions) {
+      expect(profile.stats[dimension].attempts).toBe(1);
+      expect(profile.stats[dimension].errors).toBe(0);
+    }
+  });
+
+  it('新开一场考题通过后可再次记录（passedRecorded 随出题重置）', () => {
+    clearProfile();
+    const first = markExamPassRecorded(startExamOnDefaultPage());
+    expect(first.passedRecorded).toBe(true);
+
+    const fresh = startExamOnDefaultPage();
+    expect(fresh.passedRecorded).toBe(false);
   });
 });

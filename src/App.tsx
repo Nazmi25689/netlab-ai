@@ -35,6 +35,7 @@ import {
   emptyExamSession,
   endExamSession,
   injectRandomFaults,
+  markExamPassRecorded,
   revealNextHint,
   submitExam,
   type ExamGrade,
@@ -113,6 +114,8 @@ export default function App() {
   const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
   // 结论是否已揭晓：动画播放完毕前为 false，避免提前剧透
   const [conclusionRevealed, setConclusionRevealed] = useState(false);
+  // 最近一次诊断实际使用的源设备 / 目标 IP 与是否命中关卡验收（报告「已通关」判定的唯一依据）
+  const [lastDiagnosis, setLastDiagnosis] = useState<{ srcDeviceId: string; dstIp: string; cleared: boolean } | null>(null);
   // 当前诊断的源目（自由选点 Ping）
   const [srcDeviceId, setSrcDeviceId] = useState<string>(DEFAULT_PRESET.srcDeviceId);
   const [dstIp, setDstIp] = useState<string>(DEFAULT_PRESET.dstIp);
@@ -194,6 +197,17 @@ export default function App() {
     diagTimersRef.current = [];
   }, []);
 
+  // 清除旧诊断：停掉动画、清空结果与「本次诊断」元信息，防止过期结果 / 报告继续被引用。
+  // 设备拖动不经过这里；只有影响转发的配置变更、CLI 写配置、断线、切场景 / 导入 / AI 加载才调用。
+  const clearDiagnosisView = useCallback(() => {
+    setResult(null);
+    setAnim(IDLE_ANIMATION);
+    setPlayingIndex(-1);
+    setConclusionRevealed(false);
+    setLastDiagnosis(null);
+    lastDiagnosisRef.current = null;
+  }, []);
+
   // 整张拓扑被替换（切场景 / 重置 / JSON 导入 / AI 加载 / 分享链接）时结束当前考题：
   // 只清考场状态，不还原开考前的基线拓扑——新拓扑是用户主动换上的，必须保留
   const endExamForTopologyReplace = useCallback(() => {
@@ -219,10 +233,7 @@ export default function App() {
       const topo = payload.topology;
       endExamForTopologyReplace();
       setTopology(topo);
-      setResult(null);
-      setAnim(IDLE_ANIMATION);
-      setPlayingIndex(-1);
-      setConclusionRevealed(false);
+      clearDiagnosisView();
       setSelectedDeviceId(null);
       setActiveScenarioId('custom');
       setSrcDeviceId(
@@ -286,12 +297,9 @@ export default function App() {
           link.id === linkId ? { ...link, disabled: link.disabled !== true } : link,
         ),
       }));
-      setResult(null);
-      setAnim(IDLE_ANIMATION);
-      setPlayingIndex(-1);
-      setConclusionRevealed(false);
+      clearDiagnosisView();
     },
-    [clearDiagTimers, takeOver],
+    [clearDiagTimers, clearDiagnosisView, takeOver],
   );
 
   // 同步包点状态、断线状态与断线按钮到边 data
@@ -390,16 +398,17 @@ export default function App() {
         // 手机端：动画播完、结论揭晓时自动展开诊断面板，让用户紧接着看到结论与一键修复
         if (isMobile) setMobilePanel('right');
         // 闯关场景：只有「本次成功诊断的源设备与目标 = 当前场景要求的源目」且诊断期间场景未切换，才授予通关徽章
-        if (
-          grantsClearance({
-            success: r.success,
-            preset: presetAtStart,
-            scenarioIdAtStart,
-            scenarioIdNow: activeScenarioIdRef.current,
-            src,
-            dst,
-          })
-        ) {
+        const cleared = grantsClearance({
+          success: r.success,
+          preset: presetAtStart,
+          scenarioIdAtStart,
+          scenarioIdNow: activeScenarioIdRef.current,
+          src,
+          dst,
+        });
+        // 报告「已通关」判定与徽章一致：把本次诊断的源目与验收结果记下来，供报告引用
+        setLastDiagnosis({ srcDeviceId: src, dstIp: dst, cleared });
+        if (cleared) {
           setCleared((prev) => {
             if (prev.has(scenarioIdAtStart)) return prev;
             const next = new Set(prev);
@@ -442,10 +451,7 @@ export default function App() {
       ...preset.topology,
       links: preset.topology.links.map((link) => ({ ...link, disabled: false })),
     });
-    setResult(null);
-    setAnim(IDLE_ANIMATION);
-    setPlayingIndex(-1);
-    setConclusionRevealed(false);
+    clearDiagnosisView();
     setSelectedDeviceId(null);
     setActiveScenarioId(preset.id);
     setSrcDeviceId(preset.srcDeviceId);
@@ -458,10 +464,7 @@ export default function App() {
     endExamForTopologyReplace();
     clearDiagTimers();
     setTopology(payload.topology);
-    setResult(null);
-    setAnim(IDLE_ANIMATION);
-    setPlayingIndex(-1);
-    setConclusionRevealed(false);
+    clearDiagnosisView();
     setSelectedDeviceId(null);
     setActiveScenarioId('custom');
     setSrcDeviceId(
@@ -479,10 +482,7 @@ export default function App() {
     endExamForTopologyReplace();
     clearDiagTimers();
     setTopology(topo);
-    setResult(null);
-    setAnim(IDLE_ANIMATION);
-    setPlayingIndex(-1);
-    setConclusionRevealed(false);
+    clearDiagnosisView();
     setActiveScenarioId('custom');
     setSrcDeviceId(src);
     setDstIp(dst);
@@ -570,15 +570,19 @@ export default function App() {
     [topology, selectedDeviceId],
   );
 
+  // 可视化表单修改设备配置：可能影响转发，须停掉旧动画并清除旧诊断，防止过期结果继续显示 / 被报告引用。
+  // 设备拖动走 React Flow 的 onNodesChange，不经由这里，不会误清诊断。
   const updateSelectedDevice = useCallback(
     (next: Device) => {
       takeOver();
+      clearDiagTimers();
       setTopology((prev) => ({
         ...prev,
         devices: prev.devices.map((d) => (d.id === next.id ? next : d)),
       }));
+      clearDiagnosisView();
     },
-    [takeOver],
+    [clearDiagTimers, clearDiagnosisView, takeOver],
   );
 
   // 配置 Code Review：拓扑一变就重新静态审查，Tab 角标实时刷新
@@ -590,12 +594,9 @@ export default function App() {
       takeOver();
       clearDiagTimers();
       setTopology(next);
-      setResult(null);
-      setAnim(IDLE_ANIMATION);
-      setPlayingIndex(-1);
-      setConclusionRevealed(false);
+      clearDiagnosisView();
     },
-    [clearDiagTimers, takeOver],
+    [clearDiagTimers, clearDiagnosisView, takeOver],
   );
 
   // 点击审查问题卡片：选中对应设备并切到「设备配置」Tab
@@ -615,13 +616,6 @@ export default function App() {
     const timer = window.setInterval(() => setExamElapsed((seconds) => seconds + 1), 1000);
     return () => window.clearInterval(timer);
   }, [examOn, examGrade?.passed]);
-
-  const resetDiagnosisView = useCallback(() => {
-    setResult(null);
-    setAnim(IDLE_ANIMATION);
-    setPlayingIndex(-1);
-    setConclusionRevealed(false);
-  }, []);
 
   const startExam = useCallback(
     (count: 1 | 2) => {
@@ -654,7 +648,7 @@ export default function App() {
         };
       }
 
-      setExamSession({ exam: next, hintCount: 0, revealed: [] });
+      setExamSession({ exam: next, hintCount: 0, revealed: [], passedRecorded: false });
       setExamElapsed(0);
       setExamGrade(null);
       setExamNotice(notice);
@@ -662,9 +656,9 @@ export default function App() {
       setSelectedDeviceId(null);
       setSrcDeviceId(next.srcDeviceId);
       setDstIp(next.dstIp);
-      resetDiagnosisView();
+      clearDiagnosisView();
     },
-    [clearDiagTimers, dstIp, resetDiagnosisView, srcDeviceId],
+    [clearDiagTimers, clearDiagnosisView, dstIp, srcDeviceId],
   );
 
   const exitExam = useCallback(() => {
@@ -681,8 +675,8 @@ export default function App() {
       setSrcDeviceId(base.srcDeviceId);
       setDstIp(base.dstIp);
     }
-    resetDiagnosisView();
-  }, [clearDiagTimers, resetDiagnosisView]);
+    clearDiagnosisView();
+  }, [clearDiagTimers, clearDiagnosisView]);
 
   // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」
   const handleRevealHint = useCallback(() => {
@@ -692,7 +686,7 @@ export default function App() {
     const hint = revealNextHint(current, session.hintCount);
     if (!hint) return;
     setExamSession({
-      exam: current,
+      ...session,
       hintCount: session.hintCount + 1,
       revealed: [...session.revealed, hint],
     });
@@ -712,10 +706,16 @@ export default function App() {
     if (!grade) return;
     setExamGrade(grade);
     if (grade.passed) {
-      const dimensions = new Set<SkillDimension>(
-        (current?.faults ?? []).map((fault) => dimensionOfFaultKind(fault.kind)),
-      );
-      dimensions.forEach((dimension) => recordSuccess(dimension));
+      // 同一场考试只在首次通过时写入一次成功记录，连续重复提交不重复入账
+      if (!session.passedRecorded) {
+        const nextSession = markExamPassRecorded(session);
+        examSessionRef.current = nextSession;
+        setExamSession(nextSession);
+        const dimensions = new Set<SkillDimension>(
+          (current?.faults ?? []).map((fault) => dimensionOfFaultKind(fault.kind)),
+        );
+        dimensions.forEach((dimension) => recordSuccess(dimension));
+      }
       return;
     }
     recordMistake({
@@ -1332,6 +1332,7 @@ export default function App() {
           scenarioName={activePreset?.name}
           srcDeviceId={srcDeviceId}
           dstIp={dstIp}
+          diagnostic={lastDiagnosis}
           onImportTopology={handleImportTopology}
           initialTab={tourActive && tourIdx === 5 ? 'report' : undefined}
           onClose={() => setShowCli(false)}

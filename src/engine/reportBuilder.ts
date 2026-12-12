@@ -121,15 +121,38 @@ function stepRow(step: TraceStep): string {
   </tr>`;
 }
 
-function buildDiagnosticTable(result: PingResult | null): string {
+/** 报告里的「本次诊断」元信息：把「Ping 是否成功」与「是否命中关卡验收」分开 */
+export interface ReportDiagnostic {
+  srcDeviceId: string;
+  dstIp: string;
+  /** 本次诊断是否满足当前关卡验收（命中关卡指定源设备与目标 IP，且诊断期间场景未切换） */
+  cleared: boolean;
+}
+
+function buildDiagnosticTable(result: PingResult | null, diagnostic: ReportDiagnostic | null, topology: Topology): string {
   if (!result) {
     return '<p class="muted">尚未发起 Ping 诊断。可在 App 中点击「▶ 发包诊断」后再生成报告。</p>';
   }
   const rows = result.steps.map(stepRow).join('');
-  const conclusion = result.success
-    ? '<div class="conclusion ok">✅ 全链路双向贯通，已通关。</div>'
-    : `<div class="conclusion bad">❌ ${esc(result.summary)}</div>`;
-  return `${conclusion}
+  const srcName = topology.devices.find((d) => d.id === diagnostic?.srcDeviceId)?.name ?? diagnostic?.srcDeviceId ?? '—';
+  const target = diagnostic?.dstIp ?? '—';
+
+  let conclusion: string;
+  if (result.invalidInput) {
+    conclusion = `<div class="conclusion bad">❌ ${esc(result.summary)}</div>`;
+  } else if (result.success && diagnostic?.cleared) {
+    conclusion = '<div class="conclusion ok">✅ 全链路双向贯通，已通关。</div>';
+  } else if (result.success) {
+    conclusion = `<div class="conclusion neutral">✅ 本次诊断双向贯通（${esc(srcName)} → ${esc(target)}），但未命中当前关卡指定的验收目标，故不计入通关。</div>`;
+  } else {
+    conclusion = `<div class="conclusion bad">❌ ${esc(result.summary)}</div>`;
+  }
+
+  const meta = diagnostic
+    ? `<p class="muted">本次诊断源 / 目标：<span class="mono">${esc(srcName)} → ${esc(target)}</span></p>`
+    : '';
+
+  return `${conclusion}${meta}
     <table class="grid">
       <thead><tr><th>跳</th><th>方向</th><th>设备</th><th>层</th><th>状态</th><th>说明</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -144,6 +167,8 @@ export function buildReportHtml(input: {
   scenarioBrief?: string[];
   topology: Topology;
   result: PingResult | null;
+  /** 本次诊断实际使用的源设备 / 目标 IP 与是否命中关卡验收；缺失时仅展示逐跳证据，不写「已通关」 */
+  diagnostic?: ReportDiagnostic | null;
   generatedAt?: Date;
 }): string {
   const now = input.generatedAt ?? new Date();
@@ -174,6 +199,8 @@ export function buildReportHtml(input: {
   .conclusion { padding:10px 12px; border-radius:6px; margin:8px 0; font-weight:600; }
   .conclusion.ok { background:#ECFDF5; color:#047857; border:1px solid #10B981; }
   .conclusion.bad { background:#FEF2F2; color:#B91C1C; border:1px solid #EF4444; }
+  .conclusion.neutral { background:#EFF6FF; color:#1D4ED8; border:1px solid #2563EB; }
+  .mono { font-family:'JetBrains Mono',Consolas,monospace; }
   pre.cli { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:10px; font-family:'JetBrains Mono',Consolas,monospace; font-size:10px; line-height:1.5; white-space:pre-wrap; }
   .page-break { page-break-before: always; }
 </style>
@@ -192,7 +219,7 @@ export function buildReportHtml(input: {
   ${buildDeviceTable(input.topology)}
 
   <h2>四、逐跳诊断证据</h2>
-  ${buildDiagnosticTable(input.result)}
+  ${buildDiagnosticTable(input.result, input.diagnostic ?? null, input.topology)}
 
   <div class="page-break"></div>
   <h2>五、华为 eNSP 配置摘要</h2>
