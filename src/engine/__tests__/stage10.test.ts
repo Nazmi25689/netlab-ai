@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { SCENARIO_PRESETS } from '../../scenarios/presets';
+import { pickConnectPort } from '../../ui/canvasUtils';
+import { DEFAULT_EXAM_SEED, emptyExamSession, injectRandomFaults, markExamPassRecorded, revealNextHint, revertFaults, submitExam, type ExamSession } from '../faultInjector';
+import { clearProfile, dimensionOfFaultKind, loadProfile, recordSuccess } from '../learningProfile';
+import type { Device, DeviceInterface, Topology } from '../types';
+
+const preset = (id: string) => SCENARIO_PRESETS.find((item) => item.id === id)!;
+
+function iface(name: string, ip?: string): DeviceInterface {
+  return { name, ip, mode: 'routed' };
+}
+function pc(id: string, name: string, interfaces: DeviceInterface[]): Device {
+  return { id, name, type: 'pc', position: { x: 0, y: 0 }, interfaces };
+}
+function sw(id: string, name: string, interfaces: DeviceInterface[]): Device {
+  return { id, name, type: 'switch', position: { x: 0, y: 0 }, interfaces: interfaces.map((i) => ({ ...i, mode: 'access' })) };
+}
+function topo(devices: Device[], links: Topology['links'] = []): Topology {
+  return { devices, links };
+}
+
+// ============================================================
+// Bug16：手动连线应复用空闲接口，而非新建空白端口
+// ============================================================
+
+describe('手动连线取端口回归：优先复用空闲接口', () => {
+  it('PC 预配同网段 IP 后直连：复用已配 IP 的 G0/0/1', () => {
+    const a = pc('a', 'PC-A', [iface('G0/0/1', '192.168.1.10')]);
+    const b = pc('b', 'PC-B', [iface('G0/0/1', '192.168.1.20')]);
+    const t = topo([a, b]);
+
+    expect(pickConnectPort(t, a)).toBe('G0/0/1');
+    expect(pickConnectPort(t, b)).toBe('G0/0/1');
+  });
+
+  it('已有接口被占用时：跳过占用端口，取下一个空闲端口', () => {
+    const a = pc('a', 'PC-A', [iface('G0/0/1', '192.168.1.10'), iface('G0/0/2')]);
+    const b = pc('b', 'PC-B', [iface('G0/0/1', '192.168.1.20')]);
+    // G0/0/1 已被某条连线占用
+    const t = topo([a, b], [{ id: 'L1', source: { deviceId: 'a', port: 'G0/0/1' }, target: { deviceId: 'b', port: 'G0/0/1' } }]);
+
+    expect(pickConnectPort(t, a)).toBe('G0/0/2');
+  });
+
+  it('无空闲接口时返回 null（调用方新建端口）', () => {
+    const a = pc('a', 'PC-A', [iface('G0/0/1', '192.168.1.10')]);
+    const t = topo([a], [{ id: 'L1', source: { deviceId: 'a', port: 'G0/0/1' }, target: { deviceId: 'x', port: 'G0/0/1' } }]);
+
+    expect(pickConnectPort(t, a)).toBeNull();
+  });
+
+  it('二层交换机端口无 IP：复用空闲 access 口（最小端口号）', () => {
+    const s = sw('s1', 'SW-1', [iface('G0/0/1'), iface('G0/0/2'), iface('G0/0/3')]);
+    const t = topo([s], [{ id: 'L1', source: { deviceId: 's1', port: 'G0/0/1' }, target: { deviceId: 'x', port: 'G0/0/1' } }]);
+
+    expect(pickConnectPort(t, s)).toBe('G0/0/2');
+  });
+});
+
+// ============================================================
+// Bug18：盲排首次通过即完成态，后续提示 / 重复提交不改写成绩与画像
+// ============================================================
+
+describe('盲排完成态回归：首次通过后锁定成绩', () => {
+  function startExamOnDefaultPage(): ExamSession {
+    const broken = preset('trouble-dorm-acl').topology;
+    const first = injectRandomFaults(broken, 1, DEFAULT_EXAM_SEED + 1);
+    const exam =
+      first.faults.length === 0
+        ? injectRandomFaults(preset('teach-same-cross').topology, 1, DEFAULT_EXAM_SEED + 1)
+        : first;
+    return { ...emptyExamSession(), exam };
+  }
+
+  it('通过后：阶梯提示被禁用、重复提交不改写成绩、画像只记一次', () => {
+    clearProfile();
+    const session = startExamOnDefaultPage();
+    const exam = session.exam!;
+    const fixed = revertFaults(exam.faultedTopology, exam.faults);
+    const dims = [...new Set(exam.faults.map((fault) => dimensionOfFaultKind(fault.kind)))];
+
+    // 复刻 App.handleSubmitExam（通过后 early return）
+    const submit = (s: ExamSession): ExamSession => {
+      if (s.passedRecorded) return s;
+      const grade = submitExam(fixed, s);
+      if (!grade || !grade.passed) return s;
+      const next = markExamPassRecorded(s);
+      dims.forEach((dimension) => recordSuccess(dimension));
+      return next;
+    };
+    // 复刻 App.handleRevealHint（通过后 early return）
+    const reveal = (s: ExamSession): ExamSession => {
+      if (s.passedRecorded) return s;
+      const hint = revealNextHint(s.exam!, s.hintCount);
+      if (!hint) return s;
+      return { ...s, hintCount: s.hintCount + 1, revealed: [...s.revealed, hint] };
+    };
+
+    const passed = submit(session);
+    expect(passed.passedRecorded).toBe(true);
+    const profileAfterPass = loadProfile();
+    const attemptsAfterPass = dims.map((dimension) => profileAfterPass.stats[dimension].attempts);
+
+    // 通过后再看提示 → 状态不变
+    const afterHint = reveal(passed);
+    expect(afterHint).toBe(passed);
+    expect(afterHint.hintCount).toBe(passed.hintCount);
+
+    // 通过后再提交 → 状态不变
+    const afterResubmit = submit(passed);
+    expect(afterResubmit).toBe(passed);
+
+    // 画像 attempts 不变（没有重复入账）
+    const profileAfter = loadProfile();
+    dims.forEach((dimension, index) => {
+      expect(profileAfter.stats[dimension].attempts).toBe(attemptsAfterPass[index]);
+    });
+  });
+
+  it('新开一场考题通过后可再次记录', () => {
+    clearProfile();
+    const first = markExamPassRecorded(startExamOnDefaultPage());
+    expect(first.passedRecorded).toBe(true);
+
+    const fresh = startExamOnDefaultPage();
+    expect(fresh.passedRecorded).toBe(false);
+  });
+});

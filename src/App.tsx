@@ -23,7 +23,7 @@ import ReviewPanel from './ui/ReviewPanel';
 import CliExportModal from './ui/CliExportModal';
 import AiLabModal, { type HunterAnswerPayload } from './ui/AiLabModal';
 import LearningProfileModal from './ui/LearningProfileModal';
-import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
+import { IDLE_ANIMATION, pickConnectPort, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
 
 import { SCENARIO_PRESETS, DEFAULT_PRESET, grantsClearance, type ScenarioPreset } from './scenarios/presets';
 import { simulatePing } from './engine/simulator';
@@ -374,6 +374,9 @@ export default function App() {
 
       const r = simulatePing(topo, src, dst);
       setResult(r);
+      // 结果与源目必须来自同一次运行：立即把本次源目写入报告元信息（cleared 待动画结束时再定）。
+      // 否则动画播放期间导出会「源目来自上一次、逐跳证据来自这一次」混用。
+      setLastDiagnosis({ srcDeviceId: src, dstIp: dst, cleared: false });
       setRightTab('diag');
 
       // 错题画像：只记录真实协议丢包；输入不合法（空 / 格式错误 / 超出 IPv4 范围）不算错题。
@@ -522,8 +525,9 @@ export default function App() {
         const sourceDevice = prev.devices.find((d) => d.id === conn.source);
         const targetDevice = prev.devices.find((d) => d.id === conn.target);
         if (!sourceDevice || !targetDevice) return prev;
-        const srcPort = nextPort(sourceDevice);
-        const dstPort = nextPort(targetDevice);
+        // 优先复用空闲接口（保留已配 IP 的接口），无空闲时才新建端口
+        const srcPort = pickConnectPort(prev, sourceDevice) ?? nextPort(sourceDevice);
+        const dstPort = pickConnectPort(prev, targetDevice) ?? nextPort(targetDevice);
         return {
           ...prev,
           links: [
@@ -625,6 +629,7 @@ export default function App() {
       let base = topologyRef.current;
       let next = injectRandomFaults(base, count, examSeedRef.current);
       let notice: string | null = null;
+      let fallbackScenarioId: string | null = null;
 
       // 当前拓扑本身就不通（没有任何健康通路可出题）时，退回到健康基线场景
       if (next.faults.length === 0) {
@@ -632,6 +637,7 @@ export default function App() {
         base = fallback.topology;
         next = injectRandomFaults(base, count, examSeedRef.current);
         notice = `当前拓扑没有可用于出题的健康通路，已切到健康基线「${fallback.name}」出题。`;
+        fallbackScenarioId = fallback.id;
       }
 
       if (next.faults.length === 0) {
@@ -653,6 +659,8 @@ export default function App() {
       setExamGrade(null);
       setExamNotice(notice);
       setTopology(next.faultedTopology);
+      // 备用拓扑：让场景下拉 / 场景名对齐实际考题所在的拓扑，而非开考前的旧场景
+      if (fallbackScenarioId) setActiveScenarioId(fallbackScenarioId);
       setSelectedDeviceId(null);
       setSrcDeviceId(next.srcDeviceId);
       setDstIp(next.dstIp);
@@ -678,11 +686,11 @@ export default function App() {
     clearDiagnosisView();
   }, [clearDiagTimers, clearDiagnosisView]);
 
-  // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」
+  // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」；通过后不再可看（首次成绩已成定局）
   const handleRevealHint = useCallback(() => {
     const session = examSessionRef.current;
     const current = session.exam;
-    if (!current) return;
+    if (!current || session.passedRecorded) return;
     const hint = revealNextHint(current, session.hintCount);
     if (!hint) return;
     setExamSession({
@@ -702,20 +710,20 @@ export default function App() {
   const handleSubmitExam = useCallback(() => {
     const session = examSessionRef.current;
     const current = session.exam;
+    // 已通过 = 本场考试完成：首次成绩 / 用时 / 答案已定格，不再重复判分或被后续提示改写
+    if (session.passedRecorded) return;
     const grade = submitExam(topologyRef.current, session);
     if (!grade) return;
     setExamGrade(grade);
     if (grade.passed) {
       // 同一场考试只在首次通过时写入一次成功记录，连续重复提交不重复入账
-      if (!session.passedRecorded) {
-        const nextSession = markExamPassRecorded(session);
-        examSessionRef.current = nextSession;
-        setExamSession(nextSession);
-        const dimensions = new Set<SkillDimension>(
-          (current?.faults ?? []).map((fault) => dimensionOfFaultKind(fault.kind)),
-        );
-        dimensions.forEach((dimension) => recordSuccess(dimension));
-      }
+      const nextSession = markExamPassRecorded(session);
+      examSessionRef.current = nextSession;
+      setExamSession(nextSession);
+      const dimensions = new Set<SkillDimension>(
+        (current?.faults ?? []).map((fault) => dimensionOfFaultKind(fault.kind)),
+      );
+      dimensions.forEach((dimension) => recordSuccess(dimension));
       return;
     }
     recordMistake({
@@ -776,6 +784,16 @@ export default function App() {
   );
 
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
+
+  // 盲排考场中：任务面板改用「实际考题」的源 / 目标，而不是开考前的场景简介
+  const examTaskLines = useMemo(() => {
+    if (!examSession.exam) return null;
+    const srcName = topology.devices.find((d) => d.id === examSession.exam!.srcDeviceId)?.name ?? examSession.exam!.srcDeviceId;
+    return [
+      `盲排考场 · 已注入 ${examSession.exam.faults.length} 处隐蔽故障`,
+      `让「${srcName}」能 Ping 通 ${examSession.exam.dstIp}，修复后点「提交验通」判分。`,
+    ];
+  }, [examSession.exam, topology.devices]);
 
   // ============================================================
   // 30 秒体验自动导览
@@ -1145,7 +1163,7 @@ export default function App() {
 
                 <button
                   onClick={handleRevealHint}
-                  disabled={!examSession.exam || examSession.hintCount >= examSession.exam.hints.length}
+                  disabled={!examSession.exam || examSession.passedRecorded || examSession.hintCount >= examSession.exam.hints.length}
                   className="flex w-full items-center justify-center gap-1 rounded border border-warn bg-warn-soft px-2 py-1 text-[11px] font-semibold text-ink hover:bg-warn hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Lightbulb size={11} /> 阶梯提示（每次 -10 分）
@@ -1170,9 +1188,10 @@ export default function App() {
 
                 <button
                   onClick={handleSubmitExam}
-                  className="flex w-full items-center justify-center gap-1 rounded bg-ok px-2 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                  disabled={examSession.passedRecorded}
+                  className="flex w-full items-center justify-center gap-1 rounded bg-ok px-2 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <CheckCircle2 size={12} /> 提交验通
+                  <CheckCircle2 size={12} /> {examSession.passedRecorded ? '已完成' : '提交验通'}
                 </button>
 
                 {examGrade && (
@@ -1227,7 +1246,13 @@ export default function App() {
 
           <div className="rounded-lg border border-line bg-canvas p-2.5">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">当前任务</div>
-            {activePreset ? (
+            {examTaskLines ? (
+              examTaskLines.map((line, i) => (
+                <p key={i} className="mt-1 text-[11px] leading-snug text-ink-muted">
+                  {line}
+                </p>
+              ))
+            ) : activePreset ? (
               activePreset.brief.map((line, i) => (
                 <p key={i} className="mt-1 text-[11px] leading-snug text-ink-muted">
                   {line}
@@ -1333,6 +1358,7 @@ export default function App() {
           srcDeviceId={srcDeviceId}
           dstIp={dstIp}
           diagnostic={lastDiagnosis}
+          animating={result !== null && !conclusionRevealed}
           onImportTopology={handleImportTopology}
           initialTab={tourActive && tourIdx === 5 ? 'report' : undefined}
           onClose={() => setShowCli(false)}

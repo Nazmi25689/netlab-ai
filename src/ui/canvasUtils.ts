@@ -1,5 +1,5 @@
 import type { Edge, Node } from '@xyflow/react';
-import type { Link, TraceStep, Topology } from '../engine/types';
+import type { Device, Link, TraceStep, Topology } from '../engine/types';
 import type { DeviceNodeData } from './DeviceNode';
 
 export interface CanvasState {
@@ -98,4 +98,25 @@ export function findLinkId(links: Link[], deviceId: string, port?: string): stri
       (l.target.deviceId === deviceId && l.target.port === port),
   );
   return link?.id;
+}
+
+/**
+ * 手动连线时优先复用「空闲接口」，而不是无脑新建空白端口：
+ * - 已占用端口 = 被任何一条 link 引用过的端口；
+ * - 空闲接口里优先选已配 IP 的（PC/server 预配同网段 IP 后直连应接到原接口上），再按端口号升序；
+ * - 没有空闲接口时返回 null，调用方再新建一个端口。
+ * 这样画布连线、导出拓扑与仿真实际使用的接口保持一致。
+ */
+export function pickConnectPort(topology: Topology, device: Device): string | null {
+  const used = new Set<string>();
+  for (const link of topology.links) {
+    if (link.source.deviceId === device.id) used.add(link.source.port);
+    if (link.target.deviceId === device.id) used.add(link.target.port);
+  }
+  const idle = device.interfaces.filter((iface) => !used.has(iface.name));
+  if (idle.length === 0) return null;
+  const withIp = idle.filter((iface) => iface.ip);
+  const candidates = withIp.length > 0 ? withIp : idle;
+  candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return candidates[0].name;
 }

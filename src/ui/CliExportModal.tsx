@@ -17,6 +17,8 @@ interface Props {
   dstIp?: string;
   /** 最近一次诊断实际使用的源目与是否命中关卡验收；报告「已通关」判定的唯一依据 */
   diagnostic?: ReportDiagnostic | null;
+  /** 动画仍在播放（结果已产生但结论未揭晓）：禁用报告下载与打印预览，避免导出「半个诊断」 */
+  animating?: boolean;
   /** 导入拓扑 JSON 后回调给主画布 */
   onImportTopology?: (payload: SharePayload) => void;
   /** 打开时默认停在哪个 Tab（「30 秒体验」导览 Step ⑥ 直接停在 A4 报告） */
@@ -34,6 +36,7 @@ export default function CliExportModal({
   srcDeviceId,
   dstIp,
   diagnostic,
+  animating = false,
   onImportTopology,
   initialTab,
   onClose,
@@ -204,10 +207,20 @@ export default function CliExportModal({
             </button>
           ) : tab === 'report' ? (
             <div className="ml-auto flex items-center gap-1.5">
-              <button onClick={openReportWindow} className="flex items-center gap-1 rounded border border-line bg-white px-2.5 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand">
+              <button
+                onClick={openReportWindow}
+                disabled={animating}
+                title={animating ? '诊断动画播放中，请稍候再导出' : undefined}
+                className="flex items-center gap-1 rounded border border-line bg-white px-2.5 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-40"
+              >
                 <Printer size={12} /> 预览 / 打印 PDF
               </button>
-              <button onClick={downloadReport} className="flex items-center gap-1 rounded bg-brand px-2.5 py-1 text-xs text-white hover:bg-brand-hover">
+              <button
+                onClick={downloadReport}
+                disabled={animating}
+                title={animating ? '诊断动画播放中，请稍候再导出' : undefined}
+                className="flex items-center gap-1 rounded bg-brand px-2.5 py-1 text-xs text-white hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
+              >
                 <FileDown size={12} /> 下载 HTML
               </button>
             </div>
@@ -251,6 +264,11 @@ export default function CliExportModal({
             {!result && (
               <p className="rounded-md border border-dashed border-line bg-white px-2 py-1.5 text-[11px] leading-snug text-ink-faint">
                 还没有诊断结果：先点顶部「▶ 发包诊断」再导出，报告里的逐跳证据才完整。
+              </p>
+            )}
+            {animating && (
+              <p className="rounded-md border border-warn bg-warn-soft px-2 py-1.5 text-[11px] leading-snug text-ink">
+                诊断动画播放中：源目、逐跳证据与结论尚未定格，请等动画结束再导出报告。
               </p>
             )}
             <p className="text-[10px] text-ink-faint">
