@@ -35,6 +35,21 @@ export function ipToInt(ip: string): number {
   return result >>> 0;
 }
 
+export function isValidMask(value: string): boolean {
+  if (!value.trim()) return false;
+  try {
+    maskToPrefix(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isValidCidr(value: string): boolean {
+  const [ip, mask, ...extra] = value.split('/');
+  return isIpv4(ip) && extra.length === 0 && (mask === undefined || isValidMask(mask));
+}
+
 export function intToIp(value: number): string {
   const n = value >>> 0;
   return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');

@@ -667,6 +667,13 @@ export function gradeExam(
   const hintCount = Math.max(0, Math.floor(options.hintCount ?? 0));
   const result = simulatePing(topology, srcDeviceId, dstIp);
 
+  if (result.success && result.return.length === 0) {
+    return {
+      passed: false, score: 0, hintCount, result,
+      summary: '验通失败，目标地址属于源设备自身，请检查地址配置。',
+    };
+  }
+
   if (!result.success) {
     return {
       passed: false,

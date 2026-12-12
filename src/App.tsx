@@ -4,7 +4,6 @@ import {
   BackgroundVariant,
   Controls,
   ReactFlow,
-  addEdge,
   useEdgesState,
   useNodesState,
   type Connection,
@@ -13,7 +12,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X, Lightbulb, Wrench, CheckCircle2 } from 'lucide-react';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X, Lightbulb, Wrench, CheckCircle2, GraduationCap } from 'lucide-react';
 
 import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
@@ -23,6 +22,7 @@ import ReviewPanel from './ui/ReviewPanel';
 import CliExportModal from './ui/CliExportModal';
 import AiLabModal, { type HunterAnswerPayload } from './ui/AiLabModal';
 import LearningProfileModal from './ui/LearningProfileModal';
+import DefenseModal from './ui/DefenseModal';
 import { IDLE_ANIMATION, pickConnectPort, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
 
 import { SCENARIO_PRESETS, DEFAULT_PRESET, grantsClearance, type ScenarioPreset } from './scenarios/presets';
@@ -102,7 +102,6 @@ export default function App() {
   const [result, setResult] = useState<PingResult | null>(null);
   const [playingIndex, setPlayingIndex] = useState(-1);
   const [anim, setAnim] = useState<AnimationState>(IDLE_ANIMATION);
-  const [applying, setApplying] = useState(false);
   const [rightTab, setRightTab] = useState<'diag' | 'config' | 'review'>('diag');
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showCli, setShowCli] = useState(false);
@@ -121,8 +120,6 @@ export default function App() {
   const [dstIp, setDstIp] = useState<string>(DEFAULT_PRESET.dstIp);
   // 当前选中场景
   const [activeScenarioId, setActiveScenarioId] = useState<string>(DEFAULT_PRESET.id);
-  // 通关徽章
-  const [cleared, setCleared] = useState<Set<string>>(new Set());
   // 30 秒体验导览
   const [tourActive, setTourActive] = useState(false);
   const [tourIdx, setTourIdx] = useState(-1);
@@ -134,6 +131,7 @@ export default function App() {
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   // ---- 第八阶段：盲排考场 / 错题画像 ----
   const [showProfile, setShowProfile] = useState(false);
+  const [showDefense, setShowDefense] = useState(false);
   const [examCount, setExamCount] = useState<1 | 2>(1);
   // 考场会话：考题 + 已用提示数 + 已揭晓提示；exam 为 null 即「未开考 / 已结束」
   const [examSession, setExamSession] = useState<ExamSession>(emptyExamSession);
@@ -152,7 +150,8 @@ export default function App() {
   examSessionRef.current = examSession;
   const examRef = useRef<InjectedExam | null>(null);
   examRef.current = examSession.exam;
-  const examOn = examSession.exam !== null;
+  const exam = examSession.exam;
+  const examOn = exam !== null;
   const topologyRef = useRef<Topology>(topology);
   topologyRef.current = topology;
   // 诊断动画定时器（runDiagnosis 专属）
@@ -171,11 +170,23 @@ export default function App() {
   tourActiveRef.current = tourActive;
 
   // 初始化画布
+  const fitScenarioRef = useRef(false);
   useEffect(() => {
     const canvas = topologyToCanvas(topology);
     setNodes(canvas.nodes);
     setEdges(canvas.edges);
+    if (fitScenarioRef.current) {
+      fitScenarioRef.current = false;
+      window.requestAnimationFrame(() => rfInstanceRef.current?.fitView({ padding: 0.12 }));
+    }
   }, [topology, setNodes, setEdges]);
+
+  // 窄屏展开底部面板后画布高度改变，重新容纳完整路径。
+  useEffect(() => {
+    if (!isMobile) return;
+    const frame = window.requestAnimationFrame(() => rfInstanceRef.current?.fitView({ padding: 0.12 }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [isMobile, mobilePanel]);
 
   // 同步设备状态到节点 data
   useEffect(() => {
@@ -200,13 +211,14 @@ export default function App() {
   // 清除旧诊断：停掉动画、清空结果与「本次诊断」元信息，防止过期结果 / 报告继续被引用。
   // 设备拖动不经过这里；只有影响转发的配置变更、CLI 写配置、断线、切场景 / 导入 / AI 加载才调用。
   const clearDiagnosisView = useCallback(() => {
+    clearDiagTimers();
     setResult(null);
     setAnim(IDLE_ANIMATION);
     setPlayingIndex(-1);
     setConclusionRevealed(false);
     setLastDiagnosis(null);
     lastDiagnosisRef.current = null;
-  }, []);
+  }, [clearDiagTimers]);
 
   // 整张拓扑被替换（切场景 / 重置 / JSON 导入 / AI 加载 / 分享链接）时结束当前考题：
   // 只清考场状态，不还原开考前的基线拓扑——新拓扑是用户主动换上的，必须保留
@@ -220,41 +232,8 @@ export default function App() {
     setExamNotice('原考题已结束：整张拓扑已被替换，需要重新出题。');
   }, [clearDiagTimers]);
 
-  // 地址栏 #topo= 分享片段 → 还原拓扑（含断线状态与源目 IP）
-  // 首次加载与 hash 变化（把分享链接粘到当前标签页地址栏）都要处理
   const hashLoadTokenRef = useRef(0);
-  const loadTopologyFromHash = useCallback(() => {
-    const hash = window.location.hash;
-    if (!hash || !hash.includes('topo=')) return;
-    hashLoadTokenRef.current += 1;
-    const token = hashLoadTokenRef.current;
-    void decodeTopologyFromHash(hash).then((payload) => {
-      if (token !== hashLoadTokenRef.current || !payload) return;
-      const topo = payload.topology;
-      endExamForTopologyReplace();
-      setTopology(topo);
-      clearDiagnosisView();
-      setSelectedDeviceId(null);
-      setActiveScenarioId('custom');
-      setSrcDeviceId(
-        payload.srcDeviceId && topo.devices.some((d) => d.id === payload.srcDeviceId)
-          ? payload.srcDeviceId
-          : (topo.devices[0]?.id ?? ''),
-      );
-      if (payload.dstIp) setDstIp(payload.dstIp);
-      setShareNotice('已从分享链接加载拓扑');
-    });
-  }, [endExamForTopologyReplace]);
-
-  useEffect(() => {
-    loadTopologyFromHash();
-    window.addEventListener('hashchange', loadTopologyFromHash);
-    return () => {
-      window.removeEventListener('hashchange', loadTopologyFromHash);
-      // 卸载后丢弃还在路上的解码结果
-      hashLoadTokenRef.current += 1;
-    };
-  }, [loadTopologyFromHash]);
+  const customBaseRef = useRef<SharePayload | null>(null);
 
   // 监听视口宽度，驱动窄屏响应式布局
   useEffect(() => {
@@ -274,6 +253,9 @@ export default function App() {
   const stopTour = useCallback(() => {
     clearTourTimers();
     clearDiagTimers();
+    setPlayingIndex(-1);
+    setAnim((prev) => ({ ...prev, packets: {} }));
+    setConclusionRevealed(true);
     tourActiveRef.current = false;
     setTourActive(false);
     setTourIdx(-1);
@@ -286,20 +268,24 @@ export default function App() {
     if (tourActiveRef.current) stopTour();
   }, [stopTour]);
 
+  const beginTopologyEdit = useCallback(() => {
+    takeOver();
+    clearDiagnosisView();
+    if (!examSessionRef.current.passedRecorded) setExamGrade(null);
+  }, [takeOver, clearDiagnosisView]);
+
   // 一键「断线 / 恢复」：切换链路 disabled 并清空过期的诊断高亮，方便立即重测
   const handleToggleLinkDisabled = useCallback(
     (linkId: string) => {
-      takeOver();
-      clearDiagTimers();
+      beginTopologyEdit();
       setTopology((prev) => ({
         ...prev,
         links: prev.links.map((link) =>
           link.id === linkId ? { ...link, disabled: link.disabled !== true } : link,
         ),
       }));
-      clearDiagnosisView();
     },
-    [clearDiagTimers, clearDiagnosisView, takeOver],
+    [beginTopologyEdit],
   );
 
   // 同步包点状态、断线状态与断线按钮到边 data
@@ -316,6 +302,7 @@ export default function App() {
             disabled,
             onToggleDisabled: handleToggleLinkDisabled,
             packetDir: packet?.dir,
+            reverse: packet?.reverse,
             packetLabel: packet?.label,
             stroke: packet ? (packet.dir === 'forward' ? '#2563EB' : '#10B981') : '#94A3B8',
             strokeWidth: packet ? 2.5 : 1.5,
@@ -348,9 +335,10 @@ export default function App() {
     // 包点只高亮「当前跳」正在穿越的那一条连线，避免去程回程同时满屏亮
     const currentStep = steps[upToIndex];
     if (currentStep && currentStep.status !== 'drop') {
-      const linkId = findLinkForStep(topo, currentStep);
-      if (linkId) {
-        packets[linkId] = {
+      const link = findLinkForStep(topo, currentStep);
+      if (link) {
+        packets[link.id] = {
+          reverse: link.target.deviceId === currentStep.deviceId,
           dir: currentStep.direction,
           label: currentStep.direction === 'forward' ? 'ICMP Req' : 'ICMP Reply',
         };
@@ -402,7 +390,7 @@ export default function App() {
         if (isMobile) setMobilePanel('right');
         // 闯关场景：只有「本次成功诊断的源设备与目标 = 当前场景要求的源目」且诊断期间场景未切换，才授予通关徽章
         const cleared = grantsClearance({
-          success: r.success,
+          success: r.success && !examRef.current,
           preset: presetAtStart,
           scenarioIdAtStart,
           scenarioIdNow: activeScenarioIdRef.current,
@@ -411,14 +399,6 @@ export default function App() {
         });
         // 报告「已通关」判定与徽章一致：把本次诊断的源目与验收结果记下来，供报告引用
         setLastDiagnosis({ srcDeviceId: src, dstIp: dst, cleared });
-        if (cleared) {
-          setCleared((prev) => {
-            if (prev.has(scenarioIdAtStart)) return prev;
-            const next = new Set(prev);
-            next.add(scenarioIdAtStart);
-            return next;
-          });
-        }
       }, 600 * (r.steps.length + 1));
       diagTimersRef.current.push(endT);
     },
@@ -428,98 +408,102 @@ export default function App() {
   // 一键修复并重测
   const handleApplyFix = useCallback(
     (step: TraceStep) => {
-      if (!step.fixSuggestion) return;
+      if (!step.fixSuggestion || examRef.current || step !== result?.failure) return;
       takeOver();
-      setApplying(true);
-      clearDiagTimers();
       const next = applyFix(topology, step.fixSuggestion);
       setTopology(next);
-      // 等拓扑更新完再重测：按「上一次诊断的原目标」重测，而不是自由选点 Ping 当前的值
       const pair = lastDiagnosisRef.current ?? { src: srcDeviceId, dst: dstIp };
-      const t = window.setTimeout(() => {
-        runDiagnosis(next, pair.src, pair.dst);
-        setApplying(false);
-      }, 50);
-      diagTimersRef.current.push(t);
+      runDiagnosis(next, pair.src, pair.dst);
     },
-    [topology, runDiagnosis, srcDeviceId, dstIp, clearDiagTimers, takeOver],
+    [topology, runDiagnosis, srcDeviceId, dstIp, result, takeOver],
   );
 
   // 切换到某个预设场景（自动填入预设源目；重置时自动恢复所有被断开的链路）
   // 整张拓扑被替换 → 原考题作废
   const applyScenario = (preset: ScenarioPreset) => {
     endExamForTopologyReplace();
-    clearDiagTimers();
+    hashLoadTokenRef.current += 1;
+    setShareNotice(null);
+    setPendingCli(null);
+    fitScenarioRef.current = true;
+    clearDiagnosisView();
+    setRightTab('diag');
     setTopology({
       ...preset.topology,
       links: preset.topology.links.map((link) => ({ ...link, disabled: false })),
     });
-    clearDiagnosisView();
     setSelectedDeviceId(null);
     setActiveScenarioId(preset.id);
     setSrcDeviceId(preset.srcDeviceId);
     setDstIp(preset.dstIp);
   };
 
-  // 导入拓扑 JSON：还原到主画布（整张拓扑被替换 → 原考题作废）
-  const handleImportTopology = (payload: SharePayload) => {
-    takeOver();
-    endExamForTopologyReplace();
-    clearDiagTimers();
-    setTopology(payload.topology);
-    clearDiagnosisView();
-    setSelectedDeviceId(null);
-    setActiveScenarioId('custom');
-    setSrcDeviceId(
-      payload.srcDeviceId && payload.topology.devices.some((d) => d.id === payload.srcDeviceId)
-        ? payload.srcDeviceId
-        : (payload.topology.devices[0]?.id ?? ''),
-    );
-    if (payload.dstIp) setDstIp(payload.dstIp);
-    setShareNotice('已从 JSON 文件导入拓扑');
-  };
-
-  // AI 验真弹窗：把某套拓扑加载到主画布（整张拓扑被替换 → 原考题作废）
-  const handleLoadTopology = (topo: Topology, src: string, dst: string) => {
-    takeOver();
-    endExamForTopologyReplace();
-    clearDiagTimers();
-    setTopology(topo);
-    clearDiagnosisView();
-    setActiveScenarioId('custom');
-    setSrcDeviceId(src);
-    setDstIp(dst);
-    setShowAiLab(false);
-  };
 
   // 重置场景
   const handleReset = () => {
     takeOver();
+    if (exam) {
+      // 保留本题及已用提示，避免把普通预设的拓扑拿来给考题评分。
+      beginTopologyEdit();
+      fitScenarioRef.current = true;
+      setTopology({ ...exam.faultedTopology });
+      setSrcDeviceId(exam.srcDeviceId);
+      setDstIp(exam.dstIp);
+      setSelectedDeviceId(null);
+      setPendingCli(null);
+      setRightTab('diag');
+      return;
+    }
+    if (activeScenarioId === 'custom' && customBaseRef.current) {
+      loadCustomTopology(customBaseRef.current);
+      return;
+    }
     const preset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId) ?? DEFAULT_PRESET;
     applyScenario(preset);
   };
 
   // 新增设备
   const handleAddDevice = (type: DeviceType) => {
-    takeOver();
+    beginTopologyEdit();
     // 取当前节点最大 y，向下方空白区偏移，避免压住连线中心
     const maxY = topology.devices.reduce((acc, d) => Math.max(acc, d.position.y), 0);
     const device = makeDevice(type, maxY);
+    if (topology.devices.length === 0) setSrcDeviceId(device.id);
     setTopology((prev) => ({ ...prev, devices: [...prev.devices, device] }));
     // 等新节点写入画布后自动缩放视野，避免其掉出可视区
     window.setTimeout(() => rfInstanceRef.current?.fitView({ padding: 0.18 }), 0);
   };
 
+  // React Flow 自身只会移除画布元素。同步删除设备和相连链路，保持发包与导出一致。
+  const handleDelete = ({ nodes: removedNodes, edges: removedEdges }: { nodes: Node[]; edges: Edge[] }) => {
+    if (!removedNodes.length && !removedEdges.length) return;
+    beginTopologyEdit();
+    const deviceIds = new Set(removedNodes.map((node) => node.id));
+    const linkIds = new Set(removedEdges.map((edge) => edge.id));
+    const devices = topology.devices.filter((device) => !deviceIds.has(device.id));
+    const links = topology.links.filter((link) => !linkIds.has(link.id) &&
+      !deviceIds.has(link.source.deviceId) && !deviceIds.has(link.target.deviceId));
+    setTopology({ ...topology, devices, links });
+    if (selectedDeviceId && deviceIds.has(selectedDeviceId)) setSelectedDeviceId(null);
+    if (deviceIds.has(srcDeviceId)) setSrcDeviceId(devices[0]?.id ?? '');
+  };
+
+  const savePositions = (moved: Node[]) => {
+    takeOver();
+    const positions = new Map(moved.map((node) => [node.id, node.position]));
+    setTopology((prev) => ({
+      ...prev,
+      devices: prev.devices.map((device) => {
+        const position = positions.get(device.id);
+        return position ? { ...device, position: { ...position } } : device;
+      }),
+    }));
+  };
+
   // 拉线连接
   const onConnect = useCallback(
     (conn: Connection) => {
-      takeOver();
-      setEdges((eds) =>
-        addEdge(
-          { ...conn, label: 'auto', style: { stroke: '#94A3B8', strokeWidth: 1.5 } },
-          eds,
-        ),
-      );
+      beginTopologyEdit();
       // 同步回 topology.links
       setTopology((prev) => {
         const sourceDevice = prev.devices.find((d) => d.id === conn.source);
@@ -550,7 +534,7 @@ export default function App() {
         };
       });
     },
-    [setEdges, setTopology, takeOver],
+    [beginTopologyEdit],
   );
 
   // 节点点击选中
@@ -558,6 +542,7 @@ export default function App() {
     takeOver();
     setSelectedDeviceId(node.id);
     setRightTab('config');
+    if (isMobile) setMobilePanel('right');
     // 盲排考场：点开与故障无关的设备会计入错题画像
     const current = examRef.current;
     if (current && !current.faults.some((fault) => fault.deviceId === node.id)) {
@@ -567,7 +552,7 @@ export default function App() {
         dimension: dimensionOfFaultKind(current.faults[0]?.kind ?? ''),
       });
     }
-  }, [takeOver]);
+  }, [takeOver, isMobile]);
 
   const selectedDevice = useMemo(
     () => topology.devices.find((d) => d.id === selectedDeviceId) ?? null,
@@ -578,15 +563,13 @@ export default function App() {
   // 设备拖动走 React Flow 的 onNodesChange，不经由这里，不会误清诊断。
   const updateSelectedDevice = useCallback(
     (next: Device) => {
-      takeOver();
-      clearDiagTimers();
+      beginTopologyEdit();
       setTopology((prev) => ({
         ...prev,
         devices: prev.devices.map((d) => (d.id === next.id ? next : d)),
       }));
-      clearDiagnosisView();
     },
-    [clearDiagTimers, clearDiagnosisView, takeOver],
+    [beginTopologyEdit],
   );
 
   // 配置 Code Review：拓扑一变就重新静态审查，Tab 角标实时刷新
@@ -595,12 +578,10 @@ export default function App() {
   // CLI 写配置命令：同步画布拓扑，并清掉过期的诊断高亮，方便立即重测
   const handleUpdateTopology = useCallback(
     (next: Topology) => {
-      takeOver();
-      clearDiagTimers();
+      beginTopologyEdit();
       setTopology(next);
-      clearDiagnosisView();
     },
-    [clearDiagTimers, clearDiagnosisView, takeOver],
+    [beginTopologyEdit],
   );
 
   // 点击审查问题卡片：选中对应设备并切到「设备配置」Tab
@@ -623,7 +604,7 @@ export default function App() {
 
   const startExam = useCallback(
     (count: 1 | 2) => {
-      clearDiagTimers();
+      takeOver();
       examSeedRef.current += 1;
 
       let base = topologyRef.current;
@@ -654,6 +635,8 @@ export default function App() {
         };
       }
 
+      fitScenarioRef.current = true;
+      setPendingCli(null);
       setExamSession({ exam: next, hintCount: 0, revealed: [], passedRecorded: false });
       setExamElapsed(0);
       setExamGrade(null);
@@ -666,11 +649,14 @@ export default function App() {
       setDstIp(next.dstIp);
       clearDiagnosisView();
     },
-    [clearDiagTimers, clearDiagnosisView, dstIp, srcDeviceId],
+    [takeOver, dstIp, clearDiagnosisView, srcDeviceId],
   );
 
   const exitExam = useCallback(() => {
-    clearDiagTimers();
+    fitScenarioRef.current = true;
+    setPendingCli(null);
+    setSelectedDeviceId(null);
+    setRightTab('diag');
     const base = examBaseRef.current;
     examBaseRef.current = null;
     setExamSession(endExamSession(examSessionRef.current));
@@ -684,7 +670,51 @@ export default function App() {
       setDstIp(base.dstIp);
     }
     clearDiagnosisView();
-  }, [clearDiagTimers, clearDiagnosisView]);
+  }, [clearDiagnosisView]);
+
+  // 三种导入方式共用同一套重置逻辑，取消上一张拓扑的动画和考试。
+  const loadCustomTopology = useCallback((payload: SharePayload, notice?: string) => {
+    takeOver();
+    endExamForTopologyReplace();
+    hashLoadTokenRef.current += 1;
+    customBaseRef.current = payload;
+    fitScenarioRef.current = true;
+    clearDiagnosisView();
+    setShowDefense(false);
+    setShowAiLab(false);
+    setShowCli(false);
+    setPendingCli(null);
+    setRightTab('diag');
+    setSelectedDeviceId(null);
+    setTopology({ ...payload.topology });
+    setActiveScenarioId('custom');
+    const devices = payload.topology.devices;
+    setSrcDeviceId(devices.find((device) => device.id === payload.srcDeviceId)?.id ?? devices[0]?.id ?? '');
+    setDstIp(payload.dstIp ?? '');
+    setShareNotice(notice ?? null);
+  }, [endExamForTopologyReplace, clearDiagnosisView, takeOver]);
+
+  const handleImportTopology = (payload: SharePayload) => loadCustomTopology(payload, '已从 JSON 文件导入拓扑');
+  const handleLoadTopology = (topology: Topology, srcDeviceId: string, dstIp: string) =>
+    loadCustomTopology({ v: 1, topology, srcDeviceId, dstIp });
+
+  useEffect(() => {
+    const loadHash = async () => {
+      const token = ++hashLoadTokenRef.current;
+      const hash = window.location.hash;
+      if (!hash.startsWith('#topo=')) return;
+      const payload = await decodeTopologyFromHash(hash);
+      if (token !== hashLoadTokenRef.current) return;
+      if (payload) loadCustomTopology(payload, '已从分享链接加载拓扑');
+      else setShareNotice('分享链接无效，请检查拓扑数据。');
+    };
+    void loadHash();
+    window.addEventListener('hashchange', loadHash);
+    return () => {
+      window.removeEventListener('hashchange', loadHash);
+      hashLoadTokenRef.current += 1;
+    };
+  }, [loadCustomTopology]);
 
   // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」；通过后不再可看（首次成绩已成定局）
   const handleRevealHint = useCallback(() => {
@@ -784,6 +814,22 @@ export default function App() {
   );
 
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
+  const natChecks = useMemo(() => {
+    const check = activePreset?.natCheck;
+    if (!check || examOn || !conclusionRevealed || result?.dstIp !== activePreset.dstIp) return;
+    return check.sourceIds.map((id) => {
+      const ping = id === result.srcDeviceId ? result : simulatePing(topology, id, activePreset.dstIp);
+      const translated = ping.steps.filter((step) => step.deviceId === check.routerId)
+        .map((step) => step.packetSnapshot?.natTranslated?.direction);
+      return {
+        name: topology.devices.find((device) => device.id === id)?.name ?? id,
+        passed: ping.success && translated.includes('snat') && translated.includes('dnat'),
+      };
+    });
+  }, [activePreset, examOn, conclusionRevealed, result, topology]);
+
+  const cleared = lastDiagnosis?.cleared === true && !examOn &&
+    (!activePreset?.natCheck || natChecks?.every((check) => check.passed) === true);
 
   // 盲排考场中：任务面板改用「实际考题」的源 / 目标，而不是开考前的场景简介
   const examTaskLines = useMemo(() => {
@@ -946,7 +992,9 @@ export default function App() {
           onChange={(e) => {
             takeOver();
             const preset = SCENARIO_PRESETS.find((p) => p.id === e.target.value);
-            if (preset) applyScenario(preset);
+            if (preset) {
+              applyScenario(preset);
+            }
           }}
           className="max-w-[230px] truncate rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink-muted focus:border-brand focus:outline-none"
         >
@@ -964,7 +1012,7 @@ export default function App() {
         </select>
 
         {/* 通关徽章 */}
-        {activeScenarioId !== 'custom' && cleared.has(activeScenarioId) && (
+        {cleared && (
           <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep shrink-0">
             <Award size={11} /> 已通关
           </span>
@@ -984,7 +1032,7 @@ export default function App() {
               title="6 步高光串演，约 1 分钟；期间手动操作会自动接管"
               className="flex items-center gap-1.5 whitespace-nowrap rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
             >
-              <Clapperboard size={12} /> 30 秒体验
+              <Clapperboard size={12} /> 60 秒体验
             </button>
           )}
           <button
@@ -993,7 +1041,14 @@ export default function App() {
           >
             <Sparkles size={12} /> AI 建网验真
           </button>
-          {/* 顶栏唯一新增的紧凑按钮 */}
+          <button
+            disabled={examOn}
+            title={examOn ? '请先退出盲排考场' : '根据当前拓扑练习答辩与追问'}
+            onClick={() => { takeOver(); setShowDefense(true); }}
+            className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-white px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <GraduationCap size={15} /> 模拟答辩
+          </button>
           <button
             onClick={() => { takeOver(); setShowProfile(true); }}
             className="flex items-center gap-1 whitespace-nowrap rounded border border-line bg-white px-2 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
@@ -1051,7 +1106,7 @@ export default function App() {
         </div>
       )}
 
-      <div className={`flex flex-1 overflow-hidden ${isMobile ? 'flex-col' : ''}`}>
+      <div className={`flex min-h-0 flex-1 ${isMobile ? 'flex-col overflow-y-auto' : 'overflow-hidden'}`}>
         {/* 移动端侧栏切换工具栏 */}
         {isMobile && (
           <div className="flex shrink-0 gap-1.5 border-b border-line bg-surface p-2">
@@ -1094,7 +1149,7 @@ export default function App() {
               <span className="mb-0.5 block text-[10px] text-ink-faint">源设备</span>
               <select
                 value={srcDeviceId}
-                onChange={(e) => { takeOver(); setSrcDeviceId(e.target.value); }}
+                onChange={(e) => { takeOver(); clearDiagnosisView(); setSrcDeviceId(e.target.value); }}
                 className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
               >
                 {topology.devices.map((d) => (
@@ -1106,7 +1161,7 @@ export default function App() {
               <span className="mb-0.5 block text-[10px] text-ink-faint">目标 IP</span>
               <input
                 value={dstIp}
-                onChange={(e) => { takeOver(); setDstIp(e.target.value); }}
+                onChange={(e) => { takeOver(); clearDiagnosisView(); setDstIp(e.target.value); }}
                 className="w-full rounded border border-line bg-white px-1.5 py-1 font-mono text-[11px] tabular-nums text-ink focus:border-brand focus:outline-none"
               />
             </label>
@@ -1186,6 +1241,11 @@ export default function App() {
                   </div>
                 </div>
 
+                {exam && (
+                  <p className="break-words text-[11px] text-ink-muted">
+                    评分路径 · {topology.devices.find((device) => device.id === exam.srcDeviceId)?.name ?? exam.srcDeviceId} → {exam.dstIp}
+                  </p>
+                )}
                 <button
                   onClick={handleSubmitExam}
                   disabled={examSession.passedRecorded}
@@ -1267,12 +1327,15 @@ export default function App() {
         </aside>
 
         {/* 中间画布 */}
-        <main className={`relative flex-1 overflow-hidden ${isMobile ? 'min-h-[40vh]' : ''}`}>
+        <main className={`relative flex-1 overflow-hidden ${isMobile ? 'min-h-[120px]' : ''}`}>
           <ReactFlow
             nodes={nodes as unknown as Node[]}
             edges={edges}
             onNodesChange={onNodesChange as unknown as Parameters<typeof ReactFlow>[0]['onNodesChange']}
             onEdgesChange={onEdgesChange}
+            onDelete={handleDelete}
+            onNodeDragStop={(_, _node, moved) => savePositions(moved)}
+            onSelectionDragStop={(_, moved) => savePositions(moved)}
             onConnect={onConnect}
             onNodeClick={onNodeClick as unknown as Parameters<typeof ReactFlow>[0]['onNodeClick']}
             nodeTypes={nodeTypes}
@@ -1289,7 +1352,7 @@ export default function App() {
         </main>
 
         {/* 右侧面板 */}
-        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full border-t' : 'w-[340px] shrink-0 border-l'}`}>
+        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'h-[45vh] min-h-[230px] w-full shrink-0 border-t' : 'w-[340px] shrink-0 border-l'}`}>
           <div className="flex border-b border-line">
             <button
               onClick={() => { takeOver(); setRightTab('diag'); }}
@@ -1324,10 +1387,10 @@ export default function App() {
             {rightTab === 'diag' ? (
               <DiagnosticPanel
                 result={result}
+                natChecks={natChecks}
                 playingIndex={playingIndex}
                 conclusionRevealed={conclusionRevealed}
                 onApplyFix={handleApplyFix}
-                applying={applying}
                 examMode={examOn}
               />
             ) : rightTab === 'review' ? (
@@ -1353,11 +1416,11 @@ export default function App() {
         <CliExportModal
           topology={topology}
           result={result}
-          scenarioBrief={activePreset?.brief}
+          scenarioBrief={examTaskLines ?? activePreset?.brief}
           scenarioName={activePreset?.name}
           srcDeviceId={srcDeviceId}
           dstIp={dstIp}
-          diagnostic={lastDiagnosis}
+          diagnostic={lastDiagnosis && { ...lastDiagnosis, cleared }}
           animating={result !== null && !conclusionRevealed}
           onImportTopology={handleImportTopology}
           initialTab={tourActive && tourIdx === 5 ? 'report' : undefined}
@@ -1373,6 +1436,10 @@ export default function App() {
           initialChallengeId={aiLabChallengeId}
           onHunterAnswer={handleHunterAnswer}
         />
+      )}
+      {showDefense && (
+        <DefenseModal topology={topology} review={reviewReport} srcId={srcDeviceId} dstIp={dstIp}
+          onClose={() => setShowDefense(false)} />
       )}
       {showProfile && (
         <LearningProfileModal
@@ -1404,16 +1471,16 @@ function isR1R3Link(link: Link): boolean {
   );
 }
 
-/** 为一跳诊断明细匹配它正在穿越的物理连线 id（用设备 + 出端口反查 link） */
-function findLinkForStep(topo: Topology, step: TraceStep): string | undefined {
-  const port = step.outPort ?? step.inPort;
-  if (!port) return undefined;
-  const link = topo.links.find(
+/** 单臂路由子接口与父接口共用同一条物理连线。 */
+function findLinkForStep(topo: Topology, step: TraceStep) {
+  if (!step.outPort) return;
+  const device = topo.devices.find((item) => item.id === step.deviceId);
+  const port = device?.interfaces.find((iface) => iface.name === step.outPort)?.parentInterface ?? step.outPort;
+  return topo.links.find(
     (l) =>
       (l.source.deviceId === step.deviceId && l.source.port === port) ||
       (l.target.deviceId === step.deviceId && l.target.port === port),
   );
-  return link?.id;
 }
 
 function nextPort(device: Device): string {

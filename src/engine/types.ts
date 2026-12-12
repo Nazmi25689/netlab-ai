@@ -75,10 +75,14 @@ export interface Device {
   ospfEnabled?: boolean;
   /** ACL 规则集合，同 aclId 的规则按数组顺序逐条匹配 */
   acls?: AclRule[];
-  /** 出口 NAT（Easy IP / PAT）：在 egressInterface 上把私网源地址转换成该接口的公网 IP */
+  /** 实验指定的出口转换要求。教学网段可以使用非 RFC1918 地址，实际配置仍由 natOutbound 决定。 */
+  natRequirement?: { egressInterface: string; aclSrcCidr: string };
+  /** 出口 NAT（Easy IP / PAT）：将匹配的源地址转换成出接口 IP */
   natOutbound?: {
     /** 出口（公网侧）接口名，例如 G0/0/1 */
     egressInterface: string;
+    /** 引用设备上的 ACL 时按当前规则顺序匹配，优先于内联源网段。 */
+    aclId?: string;
     /** 允许被转换的内网源网段（CIDR）；缺省表示全部私网源 */
     aclSrcCidr?: string;
   };

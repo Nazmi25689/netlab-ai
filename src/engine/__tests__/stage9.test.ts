@@ -56,10 +56,9 @@ describe('盲排验通回归：自由选点 Ping 不得影响判分', () => {
     const srcDevice = exam.faultedTopology.devices.find((device) => device.id === exam.srcDeviceId)!;
     const ownIp = srcDevice.interfaces.find((iface) => iface.ip)!.ip!;
 
-    // 旧判分表达式（用自由选点 Ping 当前值）确实会误判成满分
-    const legacy = gradeExam(exam.faultedTopology, exam.srcDeviceId, ownIp, { hintCount: 0 });
-    expect(legacy.passed).toBe(true);
-    expect(legacy.score).toBe(EXAM_MAX_SCORE);
+    // 自身地址可以 Ping 通，但没有经过双向转发，底层验通也应拒绝。
+    expect(simulatePing(exam.faultedTopology, exam.srcDeviceId, ownIp).success).toBe(true);
+    expect(gradeExam(exam.faultedTopology, exam.srcDeviceId, ownIp)).toMatchObject({ passed: false, score: 0 });
 
     // 新判分入口始终用考题保存的源目：原题没修好 → 依然失败
     const grade = submitExam(exam.faultedTopology, session)!;
@@ -76,11 +75,12 @@ describe('盲排验通回归：自由选点 Ping 不得影响判分', () => {
     )!;
     const otherIp = otherHost.interfaces.find((iface) => iface.ip)!.ip!;
 
-    // 旧判分表达式在「换源 + 换成自己的 IP」时会误判成满分
-    expect(gradeExam(exam.faultedTopology, otherHost.id, otherIp, { hintCount: 0 }).passed).toBe(true);
+    expect(simulatePing(exam.faultedTopology, otherHost.id, otherIp).success).toBe(true);
+    expect(gradeExam(exam.faultedTopology, otherHost.id, otherIp)).toMatchObject({ passed: false, score: 0 });
 
     // 新判分入口：判的仍然是本场考题的源目
     const grade = submitExam(exam.faultedTopology, session)!;
+    expect(grade.result).toMatchObject({ srcDeviceId: exam.srcDeviceId, dstIp: exam.dstIp });
     expect(grade.passed).toBe(false);
     expect(grade.result.failure?.deviceId).toBeTruthy();
   });

@@ -1184,25 +1184,30 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
       return finish(false, drop);
     }
 
-    // 出口 NAT（Easy IP / PAT）：仅当「私网源 → 公网目的」且出接口本身位于公网侧时才触发
+    // 有明确实验要求时，以源网段和实际出接口判定边界。其余拓扑沿用 RFC1918 推断。
     const egressIp = egressIface.ip;
-    if (
-      device.type === 'router' &&
-      isPrivateIpv4(packet.srcIp) &&
-      !isPrivateIpv4(dstIp) &&
-      egressIp !== undefined &&
-      !isPrivateIpv4(egressIp)
-    ) {
+    const requirement = device.natRequirement;
+    const needsNat = requirement
+      ? requirement.egressInterface === egressIface.name &&
+        cidrContains(packet.srcIp, requirement.aclSrcCidr)
+      : isPrivateIpv4(packet.srcIp) && !isPrivateIpv4(dstIp) && egressIp && !isPrivateIpv4(egressIp);
+    if (device.type === 'router' && egressIp && needsNat) {
       const nat = device.natOutbound;
       const matchesEgress =
         nat !== undefined &&
         (nat.egressInterface === egressIface.name || nat.egressInterface === macPortOf(egressIface));
-      const matchesAcl = nat?.aclSrcCidr === undefined || cidrContains(packet.srcIp, nat.aclSrcCidr);
+      const matchesAcl = nat?.aclId
+        ? device.acls?.find((rule) => rule.aclId === nat.aclId && ruleMatches(rule, packet))?.action === 'permit'
+        : nat?.aclSrcCidr === undefined || cidrContains(packet.srcIp, nat.aclSrcCidr);
 
       if (!nat || !matchesEgress || !matchesAcl) {
-        const aclSrcCidr = interfaceCidr(packet.srcIp, options.srcMask);
+        const aclSrcCidr = requirement?.aclSrcCidr ?? interfaceCidr(packet.srcIp, options.srcMask);
         const [srcNet, srcPrefix] = aclSrcCidr.split('/');
         const srcWildcard = wildcardOf(Number(srcPrefix));
+        const reason = !nat ? '缺少出口 NAT' : !matchesEgress
+          ? `NAT 绑在了 ${nat.egressInterface}`
+          : nat.aclId ? `NAT 引用的 ACL ${nat.aclId} 未放行该报文`
+          : `NAT 的地址范围 ${nat.aclSrcCidr} 未覆盖源地址`;
         const drop = makeStep({
           direction: options.direction,
           deviceId: device.id,
@@ -1211,8 +1216,10 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
           outPort: egressIface.name,
           layer: 'L3',
           status: 'drop',
-          humanSummary: `${device.name} 要把内网私网地址 ${packet.srcIp} 的数据包送到公网 ${dstIp}，但它没有开启出口 NAT：公网上的路由器不认识私网 IP，这个包被直接丢掉。`,
-          techDetail: `源 ${packet.srcIp} 属于 RFC1918 私网网段，目的 ${dstIp} 为公网地址；出口 ${egressIface.name}（${egressIp}）未配置 nat outbound（Easy IP / PAT），私网源地址无法在公网回程路由。`,
+          humanSummary: requirement
+            ? `${device.name} ${reason}。${packet.srcIp} 需要在 ${egressIface.name} 转换为 ${egressIp}，否则外网没有返回校园网的路由。`
+            : `${device.name} ${reason}。私网源地址 ${packet.srcIp} 无法直接接收来自公网 ${dstIp} 的应答。`,
+          techDetail: `出口 NAT 检查失败。${reason}。源网段 ${aclSrcCidr}，目的 ${dstIp}，预期出口 ${egressIface.name}（${egressIp}）。`,
           fixSuggestion: {
             kind: 'enable-nat',
             deviceId: device.id,

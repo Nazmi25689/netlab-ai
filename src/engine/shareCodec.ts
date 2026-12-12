@@ -7,6 +7,7 @@
  */
 
 import type { Topology } from './types';
+import { isIpv4, isValidCidr, isValidMask } from './ip';
 
 export interface SharePayload {
   v: 1;
@@ -82,6 +83,10 @@ async function pump(bytes: Uint8Array, stream: ByteTransform): Promise<Uint8Arra
   return output;
 }
 
+function optionalText(value: unknown, validate: (text: string) => boolean): boolean {
+  return value === undefined || value === '' || (typeof value === 'string' && validate(value));
+}
+
 function isTopology(value: unknown): value is Topology {
   if (!value || typeof value !== 'object') return false;
   const topo = value as Record<string, unknown>;
@@ -91,8 +96,28 @@ function isTopology(value: unknown): value is Topology {
     if (!raw || typeof raw !== 'object') return false;
     const device = raw as Record<string, unknown>;
     if (typeof device.id !== 'string' || typeof device.name !== 'string') return false;
-    if (typeof device.type !== 'string') return false;
+    if (!['pc', 'server', 'router', 'switch'].includes(String(device.type))) return false;
+    const position = device.position as Record<string, unknown> | undefined;
+    if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) return false;
     if (!Array.isArray(device.interfaces)) return false;
+    for (const iface of device.interfaces) {
+      if (typeof iface?.name !== 'string' || !optionalText(iface.ip, isIpv4) ||
+          !optionalText(iface.gateway, isIpv4) || !optionalText(iface.mask, isValidMask)) return false;
+      if (iface.allowedVlans !== undefined && !Array.isArray(iface.allowedVlans)) return false;
+    }
+    if (device.staticRoutes !== undefined && (!Array.isArray(device.staticRoutes) ||
+        device.staticRoutes.some(route => typeof route?.destination !== 'string' ||
+          !isValidCidr(route.destination) || !optionalText(route.nextHop, isIpv4)))) return false;
+    if (device.acls !== undefined && (!Array.isArray(device.acls) ||
+        device.acls.some(rule => typeof rule?.srcCidr !== 'string' || !isValidCidr(rule.srcCidr) ||
+          typeof rule.dstCidr !== 'string' || !isValidCidr(rule.dstCidr)))) return false;
+    for (const nat of [device.natRequirement, device.natOutbound]) {
+      if (nat === undefined) continue;
+      if (!nat || typeof nat !== 'object' || !('egressInterface' in nat) || typeof nat.egressInterface !== 'string') return false;
+      if (nat === device.natRequirement || 'aclSrcCidr' in nat) {
+        if (!('aclSrcCidr' in nat) || typeof nat.aclSrcCidr !== 'string' || !isValidCidr(nat.aclSrcCidr)) return false;
+      }
+    }
   }
 
   for (const raw of topo.links) {

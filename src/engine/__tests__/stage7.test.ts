@@ -3,6 +3,7 @@ import type { Device, Topology } from '../types';
 import { reviewTopologyConfig } from '../configReviewer';
 import { cliPrompt, completeCliInput, createCliSession, executeCliCommand } from '../cliInterpreter';
 import { simulatePing } from '../simulator';
+import { exportCiscoCli, exportHuaweiCli } from '../cliExporter';
 import { applyFix } from '../fixApplier';
 import { SCENARIO_PRESETS } from '../../scenarios/presets';
 
@@ -524,6 +525,40 @@ describe('CLI 解释器：写配置命令端到端闭环', () => {
     expect(after.success).toBe(true);
     expect(after.steps.every((step) => step.status !== 'drop')).toBe(true);
     expect(after.forward.some((step) => step.packetSnapshot?.natTranslated?.direction === 'snat')).toBe(true);
+  });
+
+  it('校园网 Cisco 标准 ACL 限制 NAT 范围，二次导出只保留一条规则', () => {
+    const campus = preset('trouble-campus-nat');
+    const pat = 'ip nat inside source list 1 interface Gi0/1 overload';
+    const rule = 'access-list 1 permit 200.10.10.0 0.0.0.255';
+    const runNat = (...commands: string[]) => run(campus.topology, 'r3', 'cisco', ['en', 'conf t', ...commands]);
+    expect(deviceOf(runNat(pat).topology, 'r3').natOutbound).toBeUndefined();
+    const { topology } = runNat(rule, pat);
+    expect(deviceOf(topology, 'r3').natOutbound?.aclId).toBe('1');
+    expect(simulatePing(topology, 'pc0', campus.dstIp).success).toBe(true);
+    expect(simulatePing(topology, 'pc1', campus.dstIp).success).toBe(false);
+    expect(exportCiscoCli(topology).split('\n').filter(line => line.startsWith('access-list 1 '))).toEqual([rule]);
+    expect(deviceOf(runNat(rule, 'no ' + rule).topology, 'r3').acls).toEqual([]);
+  });
+
+  it('NAT 随 ACL 删除、重建和顺序变化生效，不沿用旧的放行范围', () => {
+    const campus = preset('trouble-campus-nat');
+    const permit = 'access-list 1 permit 200.10.0.0 0.0.31.255';
+    const deny = 'access-list 1 deny 200.10.10.0 0.0.0.255';
+    const pat = 'ip nat inside source list 1 interface Gi0/1 overload';
+    const configured = run(campus.topology, 'r3', 'cisco', ['en', 'conf t', permit, pat, deny]).topology;
+    expect(simulatePing(configured, 'pc0', campus.dstIp).success).toBe(true);
+    expect(reviewTopologyConfig(configured).issues.some(i => i.ruleCode === 'NAT_MISSING_ON_PUBLIC_EGRESS')).toBe(false);
+    const deleted = run(configured, 'r3', 'cisco', ['en', 'conf t', 'no access-list 1']).topology;
+    expect(simulatePing(deleted, 'pc0', campus.dstIp).success).toBe(false);
+    expect(reviewTopologyConfig(deleted).counts.critical).toBe(1);
+    expect(exportCiscoCli(deleted)).not.toContain('access-list 1 permit');
+    const restored = run(deleted, 'r3', 'cisco', ['en', 'conf t', deny, permit]).topology;
+    expect(simulatePing(restored, 'pc0', campus.dstIp).success).toBe(false);
+    expect(simulatePing(restored, 'pc1', campus.dstIp).success).toBe(true);
+    expect(reviewTopologyConfig(restored).counts.critical).toBe(1);
+    expect(exportCiscoCli(restored)).toContain(deny + '\n' + permit);
+    expect(exportHuaweiCli(restored)).toContain('rule 10 deny source 200.10.10.0 0.0.0.255');
   });
 
   it('写命令不修改原拓扑（不可变更新）', () => {

@@ -134,6 +134,13 @@ function huaweiDevice(device: Device): string[] {
 
   lines.push(`sysname ${device.name}`);
 
+  const boundAcl = device.natOutbound?.aclId;
+  const aclNumbers = new Set((device.acls ?? []).map((rule) => numericAclId(rule.aclId, 3000)));
+  let natNumber = HUAWEI_NAT_ACL;
+  if (boundAcl && Number(boundAcl) >= 2000) natNumber = Number(boundAcl);
+  else while (aclNumbers.has(natNumber)) natNumber += 1;
+  const aclNumberOf = (id: string, fallback: number) => id === boundAcl ? natNumber : numericAclId(id, fallback);
+
   if (device.type === 'switch') {
     const vlans = collectSwitchVlans(device);
     if (vlans.length > 0) lines.push(`vlan batch ${vlans.join(' ')}`);
@@ -151,9 +158,9 @@ function huaweiDevice(device: Device): string[] {
       lines.push(' arp broadcast enable');
       for (const ref of interfaceAclRefs(iface)) {
         const [direction, aclId] = ref.split(':');
-        lines.push(` traffic-filter ${direction} acl ${numericAclId(aclId, 3000)}`);
+        lines.push(` traffic-filter ${direction} acl ${aclNumberOf(aclId, 3000)}`);
       }
-      if (isNatEgress(device, iface)) lines.push(` nat outbound ${HUAWEI_NAT_ACL}`);
+      if (isNatEgress(device, iface)) lines.push(` nat outbound ${natNumber}`);
       lines.push('#');
       continue;
     }
@@ -172,7 +179,7 @@ function huaweiDevice(device: Device): string[] {
       }
       for (const ref of interfaceAclRefs(iface)) {
         const [direction, aclId] = ref.split(':');
-        lines.push(` traffic-filter ${direction} acl ${numericAclId(aclId, 3000)}`);
+        lines.push(` traffic-filter ${direction} acl ${aclNumberOf(aclId, 3000)}`);
       }
       lines.push('#');
       continue;
@@ -183,17 +190,21 @@ function huaweiDevice(device: Device): string[] {
     lines.push(` ip address ${iface.ip} ${prefixToMask(maskToPrefix(iface.mask))}`);
     for (const ref of interfaceAclRefs(iface)) {
       const [direction, aclId] = ref.split(':');
-      lines.push(` traffic-filter ${direction} acl ${numericAclId(aclId, 3000)}`);
+      lines.push(` traffic-filter ${direction} acl ${aclNumberOf(aclId, 3000)}`);
     }
-    if (isNatEgress(device, iface)) lines.push(` nat outbound ${HUAWEI_NAT_ACL}`);
+    if (isNatEgress(device, iface)) lines.push(` nat outbound ${natNumber}`);
     lines.push('#');
   }
 
   for (const [groupIndex, group] of aclGroups(device).entries()) {
-    const aclNumber = numericAclId(group.aclId, 3000 + groupIndex);
+    const aclNumber = aclNumberOf(group.aclId, 3000 + groupIndex);
     lines.push(`acl number ${aclNumber}`);
     group.rules.forEach((rule, index) => {
       const src = cidrParts(rule.srcCidr);
+      if (aclNumber >= 2000 && aclNumber < 3000 && rule.protocol === 'any' && rule.dstCidr === '0.0.0.0/0') {
+        lines.push(` rule ${ruleNumber(rule, index)} ${rule.action} source ${src.ip} ${src.wildcard}`);
+        return;
+      }
       const dst = cidrParts(rule.dstCidr);
       const protocol = rule.protocol === 'any' ? 'ip' : rule.protocol;
       const port = rule.dstPort !== undefined ? ` destination-port eq ${rule.dstPort}` : '';
@@ -205,9 +216,9 @@ function huaweiDevice(device: Device): string[] {
   }
 
   // 出口 NAT（Easy IP）：基础 ACL 2000 定义可转换的内网源网段，配合接口下的 nat outbound
-  if (device.natOutbound) {
+  if (device.natOutbound && !boundAcl) {
     const natSrc = natAclSource(device);
-    lines.push(`acl number ${HUAWEI_NAT_ACL}`);
+    lines.push(`acl number ${natNumber}`);
     lines.push(natSrc ? ` rule 5 permit source ${natSrc.ip} ${natSrc.wildcard}` : ' rule 5 permit source any');
     lines.push('#');
   }
@@ -259,6 +270,8 @@ function ciscoDevice(device: Device): string[] {
 
   const aclNumbers = ciscoAclNumberMap(device);
   const aclNumberOf = (aclId: string, fallback: number) => aclNumbers.get(aclId) ?? ciscoAclNumber(aclId, fallback);
+  const boundAcl = device.natOutbound?.aclId;
+  let existingNatAcl = boundAcl ? aclNumberOf(boundAcl, CISCO_NAT_ACL) : undefined;
 
   for (const iface of [...device.interfaces].sort((a, b) => a.name.localeCompare(b.name))) {
     const port = expandPortName(iface.name);
@@ -328,6 +341,14 @@ function ciscoDevice(device: Device): string[] {
     const aclNumber = aclNumbers.get(group.aclId) ?? ciscoAclNumber(group.aclId, 100 + groupIndex);
     for (const rule of group.rules) {
       const src = cidrParts(rule.srcCidr);
+      if (aclNumber <= 99 && rule.protocol === 'any' && rule.dstCidr === '0.0.0.0/0' && !rule.dstPort) {
+        const source = rule.srcCidr === '0.0.0.0/0' ? 'any' : `${src.ip} ${src.wildcard}`;
+        lines.push(`access-list ${aclNumber} ${rule.action} ${source}`);
+        if (!boundAcl && group.rules.length === 1 && rule.action === 'permit' && rule.srcCidr === device.natOutbound?.aclSrcCidr) {
+          existingNatAcl = aclNumber;
+        }
+        continue;
+      }
       const dst = cidrParts(rule.dstCidr);
       const protocol = rule.protocol === 'any' ? 'ip' : rule.protocol;
       const port = rule.dstPort !== undefined ? ` eq ${rule.dstPort}` : '';
@@ -356,16 +377,19 @@ function ciscoDevice(device: Device): string[] {
     lines.push('!');
   }
 
-  // 出口 NAT（PAT / overload）：标准 ACL 1 定义可转换的内网源网段
+  // CLI 已配置匹配的标准 ACL 时复用，否则为 NAT 选择空闲编号。
   if (device.natOutbound) {
-    const natSrc = natAclSource(device);
+    let natNumber = existingNatAcl ?? CISCO_NAT_ACL;
+    if (!existingNatAcl) {
+      const used = new Set(aclNumbers.values());
+      while (used.has(natNumber)) natNumber = natNumber === 99 ? 1300 : natNumber + 1;
+      const natSrc = natAclSource(device);
+      lines.push(natSrc
+        ? `access-list ${natNumber} permit ${natSrc.ip} ${natSrc.wildcard}`
+        : `access-list ${natNumber} permit any`);
+    }
     lines.push(
-      natSrc
-        ? `access-list ${CISCO_NAT_ACL} permit ${natSrc.ip} ${natSrc.wildcard}`
-        : `access-list ${CISCO_NAT_ACL} permit any`,
-    );
-    lines.push(
-      `ip nat inside source list ${CISCO_NAT_ACL} interface ${expandPortName(device.natOutbound.egressInterface)} overload`,
+      `ip nat inside source list ${natNumber} interface ${expandPortName(device.natOutbound.egressInterface)} overload`,
     );
     lines.push('!');
   }

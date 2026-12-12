@@ -8,7 +8,7 @@
 import type { AclRule, Device, DeviceInterface, PacketProtocol, Topology } from './types';
 import { inspectRoutingTable, isPrivateIpv4, simulatePing } from './simulator';
 import { exportCli, type CliVendor } from './cliExporter';
-import { interfaceCidr, intToIp, ipToInt, isIpv4, maskToPrefix, prefixToMask } from './ip';
+import { interfaceCidr, intToIp, ipToInt, isIpv4, isValidMask, maskToPrefix, prefixToMask } from './ip';
 
 export type CliView =
   /** 华为 <Name> / 思科 Name> */
@@ -107,7 +107,8 @@ function canonicalPortName(device: Device, raw: string): string {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
   const existing = device.interfaces.find(
-    (iface) => iface.name.toLowerCase() === lower || expandPortName(iface.name).toLowerCase() === lower,
+    (iface) => iface.name.toLowerCase() === lower || expandPortName(iface.name).toLowerCase() === lower ||
+      shortPortName(iface.name).toLowerCase() === lower,
   );
   if (existing) return existing.name;
 
@@ -589,9 +590,11 @@ function removeStaticRouteFrom(device: Device, destination: string, nextHop?: st
   return true;
 }
 
-/** 出口 NAT 允许转换的内网源网段：取该 ACL 的第一条 permit 规则，缺省表示全部私网源 */
-function natAclSource(device: Device, aclId: string): string | undefined {
-  return (device.acls ?? []).find((rule) => rule.aclId === aclId && rule.action === 'permit')?.srcCidr;
+/** 保留旧版无 ACL 的 Easy IP 简写。存在 ACL 时引用整组实时规则。 */
+function easyIp(device: Device, egressInterface: string, aclId: string): Device['natOutbound'] {
+  return device.acls?.some((rule) => rule.aclId === aclId)
+    ? { egressInterface, aclId }
+    : { egressInterface };
 }
 
 function wildcardToPrefix(wildcard: string): number | undefined {
@@ -759,15 +762,6 @@ interface CmdSpec {
 
 function err(vendor: CliVendor, message: string): string[] {
   return vendor === 'huawei' ? [`Error: ${message}`] : [`% ${message}`];
-}
-
-function isValidMask(token: string): boolean {
-  try {
-    maskToPrefix(token);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function argAccepts(arg: ArgSpec, token: string): boolean {
@@ -1117,7 +1111,7 @@ const natOutboundInterface = (ctx: RunContext): RunOutcome => {
   if (!name) return { output: err(ctx.vendor, '当前不在接口视图，请先执行 interface <端口>。') };
   const aclId = ctx.args[0];
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {
-    device.natOutbound = { egressInterface: name, aclSrcCidr: natAclSource(device, aclId) };
+    device.natOutbound = easyIp(device, name, aclId);
   });
   return { topology: next };
 };
@@ -1126,12 +1120,13 @@ const natOutboundSystem = (ctx: RunContext): RunOutcome => {
   const blocked = requireRouter(ctx);
   if (blocked) return { output: blocked };
   const egress =
+    ctx.device.interfaces.find((iface) => iface.ip && iface.name === ctx.device.natRequirement?.egressInterface) ??
     ctx.device.interfaces.find((iface) => iface.ip && !isPrivateIpv4(iface.ip)) ??
     ctx.device.interfaces.find((iface) => iface.ip);
   if (!egress) return { output: err(ctx.vendor, '设备上没有任何带 IP 的接口，无法开启出口 NAT。') };
   const aclId = ctx.args[0];
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {
-    device.natOutbound = { egressInterface: egress.name, aclSrcCidr: natAclSource(device, aclId) };
+    device.natOutbound = easyIp(device, egress.name, aclId);
   });
   return { topology: next, output: [`Info: 已在出口 ${expandPortName(egress.name)} 开启 nat outbound ${aclId}。`] };
 };
@@ -1221,12 +1216,18 @@ const huaweiUndoRule = (ctx: RunContext): RunOutcome => {
   return { topology: next };
 };
 
+/** Cisco 标准 ACL 直接写源地址，无华为 source 关键字。 */
+function parseCiscoAclTail(tokens: string[]): AclTail | string {
+  if (tokens.length && isIpv4(tokens[0])) return parseAclTail(['source', ...tokens]);
+  return parseAclTail(tokens);
+}
+
 const ciscoAclRule = (ctx: RunContext): RunOutcome => {
   const [aclId, action, ...rest] = ctx.args;
   if (action !== 'permit' && action !== 'deny') {
     return { output: err(ctx.vendor, `动作 ${action} 非法，只能是 permit 或 deny。`) };
   }
-  const tail = parseAclTail(rest);
+  const tail = parseCiscoAclTail(rest);
   if (typeof tail === 'string') return { output: err(ctx.vendor, tail) };
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {
     const existing = (device.acls ?? []).filter((rule) => rule.aclId === aclId);
@@ -1251,7 +1252,7 @@ const ciscoRemoveAcl = (ctx: RunContext): RunOutcome => {
 
 const ciscoRemoveAclRule = (ctx: RunContext): RunOutcome => {
   const [aclId, action, ...rest] = ctx.args;
-  const tail = parseAclTail(rest);
+  const tail = parseCiscoAclTail(rest);
   if (typeof tail === 'string') return { output: err(ctx.vendor, tail) };
   let removed = false;
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {
@@ -1282,8 +1283,11 @@ const ciscoNat = (ctx: RunContext): RunOutcome => {
   if (!ctx.device.interfaces.some((iface) => iface.name === egress)) {
     return { output: err(ctx.vendor, `接口 ${rawPort} 不存在。`) };
   }
+  if (!ctx.device.acls?.some((rule) => rule.aclId === aclId && rule.action === 'permit')) {
+    return { output: err(ctx.vendor, `ACL ${aclId} 缺少 permit 规则，请先配置 NAT 源网段。`) };
+  }
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {
-    device.natOutbound = { egressInterface: egress, aclSrcCidr: natAclSource(device, aclId) };
+    device.natOutbound = { egressInterface: egress, aclId };
   });
   return { topology: next };
 };
@@ -1291,9 +1295,10 @@ const ciscoNat = (ctx: RunContext): RunOutcome => {
 const ciscoNoNat = (ctx: RunContext): RunOutcome => {
   const blocked = requireRouter(ctx);
   if (blocked) return { output: blocked };
-  const [, , rawPort] = ctx.args;
+  const [aclId, , rawPort] = ctx.args;
   const egress = canonicalPortName(ctx.device, rawPort);
-  if (ctx.device.natOutbound?.egressInterface !== egress) {
+  const nat = ctx.device.natOutbound;
+  if (nat?.egressInterface !== egress || (nat.aclId && nat.aclId !== aclId)) {
     return { output: err(ctx.vendor, `出口 NAT 没有绑定在 ${rawPort} 上。`) };
   }
   const next = updateDevice(ctx.topology, ctx.deviceId, (device) => {

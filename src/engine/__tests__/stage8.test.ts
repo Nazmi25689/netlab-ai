@@ -277,6 +277,13 @@ describe('盲排故障注入：阶梯提示与判分', () => {
     expect(grade.summary).toContain('验通失败');
   });
 
+  it('源设备访问自身地址不能通过双向验收', () => {
+    const base = kitchenSink();
+    const ip = deviceOf(base, SINK_SRC).interfaces[0].ip!;
+    expect(simulatePing(base, SINK_SRC, ip).success).toBe(true);
+    expect(gradeExam(base, SINK_SRC, ip)).toMatchObject({ passed: false, score: 0 });
+  });
+
   it('修复后提交验通：双向全绿满分 100', () => {
     const exam = injectRandomFaults(kitchenSink(), 1, 11);
     const restored = revertFaults(exam.faultedTopology, exam.faults);

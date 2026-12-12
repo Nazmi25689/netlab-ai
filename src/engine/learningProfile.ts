@@ -27,13 +27,14 @@ export const SKILL_DIMENSIONS: DimensionMeta[] = [
   { key: 'natGateway', label: 'NAT 与网关', topic: '出口 NAT 与默认网关' },
 ];
 
-export type MistakeSource = 'diagnosis' | 'exam-hint' | 'exam-fail' | 'hunter' | 'irrelevant-click';
+export type MistakeSource = 'diagnosis' | 'exam-hint' | 'exam-fail' | 'hunter' | 'irrelevant-click' | 'defense';
 
 export const MISTAKE_SOURCE_LABEL: Record<MistakeSource, string> = {
   diagnosis: '发包诊断',
   'exam-hint': '盲排求助',
   'exam-fail': '盲排失败',
   hunter: '幻觉猎手误报',
+  defense: '答辩追问',
   'irrelevant-click': '点开无关设备',
 };
 
@@ -42,6 +43,7 @@ const DEFAULT_WEIGHT: Record<MistakeSource, number> = {
   'exam-hint': 0.5,
   'exam-fail': 1,
   hunter: 1,
+  defense: 1,
   'irrelevant-click': 0.5,
 };
 

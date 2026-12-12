@@ -1,7 +1,8 @@
 import type { Topology } from '../engine/types';
+import { campusNat } from './campusNat';
 
 /**
- * 8 大经典网工教学 / 排障场景预设。
+ * 网工教学 / 排障场景预设。
  * 教学场景默认全通；闯关场景默认精准命中预期丢包，调用 applyFix 后全通。
  */
 
@@ -12,6 +13,8 @@ export interface ScenarioPreset {
   brief: string[];
   srcDeviceId: string;
   dstIp: string;
+  /** 需要一起验收的主机及指定 NAT 路由器。 */
+  natCheck?: { sourceIds: string[]; routerId: string };
   topology: Topology;
 }
 
@@ -465,6 +468,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
   returnRoute,
   composite,
   natMissing,
+  campusNat,
 ];
 
 /** 默认首屏 = 闯关 ⑤ 宿舍电脑连不上教务系统 */

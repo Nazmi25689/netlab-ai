@@ -15,7 +15,7 @@ export interface AnimationState {
   /** 设备上的大白话气泡 */
   bubbles: Record<string, string>;
   /** 当前在连线上移动的包点：linkId → 方向 + 标签 */
-  packets: Record<string, { dir: 'forward' | 'return'; label: string }>;
+  packets: Record<string, { dir: 'forward' | 'return'; label: string; reverse: boolean }>;
 }
 
 export const IDLE_ANIMATION: AnimationState = {

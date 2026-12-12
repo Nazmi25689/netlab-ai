@@ -4,6 +4,7 @@ import { EdgeLabelRenderer, BaseEdge, getBezierPath, type EdgeProps } from '@xyf
 export interface PacketEdgeData extends Record<string, unknown> {
   /** 当前在连线上移动的包点：'forward'=瑞士蓝去程 / 'return'=翡翠绿回程 / undefined=静止 */
   packetDir?: 'forward' | 'return';
+  reverse?: boolean;
   /** 包点标签，如 ICMP Req / ICMP Reply */
   packetLabel?: string;
   /** 连线基础描边色 */
@@ -44,6 +45,7 @@ function PacketEdge({
 
   const d = (data ?? {}) as PacketEdgeData;
   const packetDir = d.packetDir;
+  const keyPoints = d.reverse ? '1;0' : '0;1';
   const disabled = d.disabled === true;
   const stroke = disabled ? '#EF4444' : (d.stroke ?? '#94A3B8');
   const strokeWidth = d.strokeWidth ?? 1.5;
@@ -63,11 +65,11 @@ function PacketEdge({
         <>
           {/* 外圈光晕 */}
           <circle r={9} fill={packetColor} opacity={0.25}>
-            <animateMotion dur="0.9s" repeatCount="indefinite" path={path} />
+            <animateMotion key={packetDir} dur="0.6s" keyPoints={keyPoints} keyTimes="0;1" calcMode="linear" fill="freeze" path={path} />
           </circle>
           {/* 核心圆点 */}
           <circle r={4} fill={packetColor} stroke="#FFFFFF" strokeWidth={1.5}>
-            <animateMotion dur="0.9s" repeatCount="indefinite" path={path} />
+            <animateMotion key={packetDir} dur="0.6s" keyPoints={keyPoints} keyTimes="0;1" calcMode="linear" fill="freeze" path={path} />
           </circle>
         </>
       )}

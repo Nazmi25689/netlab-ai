@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, Zap, ChevronDown, ChevronRight } from 'lucide-react';
 import type { PacketSnapshot, PingResult, TraceStep, VlanAction } from '../engine/types';
 
 interface Props {
   result: PingResult | null;
+  natChecks?: { name: string; passed: boolean }[];
   playingIndex: number;
   /** 动画是否已播放完毕、最终结论可否揭晓 */
   conclusionRevealed: boolean;
   onApplyFix: (step: TraceStep) => void;
-  applying: boolean;
   /** 盲排考场：隐藏「一键修复」按钮，由学生自行定位并修复 */
   examMode?: boolean;
 }
@@ -144,7 +144,13 @@ function StepRow({ step, active }: { step: TraceStep; active: boolean }) {
   );
 }
 
-export default function DiagnosticPanel({ result, playingIndex, conclusionRevealed, onApplyFix, applying, examMode = false }: Props) {
+export default function DiagnosticPanel({ result, natChecks, playingIndex, conclusionRevealed, onApplyFix, examMode = false }: Props) {
+  const traceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const trace = traceRef.current;
+    if (trace && (playingIndex >= 0 || conclusionRevealed)) trace.scrollTop = trace.scrollHeight;
+  }, [playingIndex, conclusionRevealed]);
+
   if (!result) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center text-xs text-ink-faint">
@@ -158,7 +164,7 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
   const failure = result.failure;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col overflow-y-auto">
       {/* 顶部结果卡：动画播放完毕后才揭晓，避免提前剧透 */}
       {conclusionRevealed ? (
         <div
@@ -179,6 +185,28 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
             </span>
           </div>
           <p className="mt-1.5 text-[11px] leading-snug text-ink">{result.summary}</p>
+          {result.steps.map((step) => {
+            const nat = step.packetSnapshot?.natTranslated;
+            if (!nat) return null;
+            return (
+              <div key={step.direction} className="mt-1 text-[11px] text-ink">
+                {step.deviceName} {nat.direction === 'snat' ? '去程源地址' : '回程目的地址'}
+                <div className="font-mono">{nat.fromIp} → {nat.toIp}</div>
+              </div>
+            );
+          })}
+          {natChecks && (
+            <div className="mt-2 border-t border-line pt-1.5 text-[11px] text-ink">
+              双向 NAT 验收 · {natChecks.filter((check) => check.passed).length}/{natChecks.length} 台通过
+              <div className="mt-1 flex flex-wrap gap-1">
+                {natChecks.map(({ name, passed }) => (
+                  <span key={name} className={`rounded bg-white px-1 py-0.5 ${passed ? 'text-ok-deep' : 'text-danger-deep'}`}>
+                    {passed ? '✓' : '×'} {name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {examMode && !result.success && (
             <p className="mt-2 rounded border border-dashed border-line bg-white px-2 py-1.5 text-[11px] leading-snug text-ink-muted">
               盲排模式：已隐藏「一键修复」。请自行定位故障、修好后再点左侧「提交验通」。
@@ -187,11 +215,10 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
           {failure?.fixSuggestion && !result.success && !examMode && (
             <button
               onClick={() => onApplyFix(failure)}
-              disabled={applying}
               className="mt-2 flex w-full items-center justify-center gap-1.5 rounded bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
             >
               <Zap size={13} className="shrink-0" />
-              <span className="text-balance">{applying ? '修复并重测中…' : `一键修复：${failure.fixSuggestion.title}`}</span>
+              <span className="text-balance">一键修复：{failure.fixSuggestion.title}</span>
             </button>
           )}
         </div>
@@ -203,7 +230,7 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
       )}
 
       {/* 跳列表：播放中只渲染已播跳次（index <= playingIndex），揭晓后展示全部，做到真正逐跳揭晓 */}
-      <div className="flex-1 space-y-1.5 overflow-y-auto px-2 pb-3">
+      <div ref={traceRef} className="min-h-[80px] flex-1 space-y-1.5 overflow-y-auto px-2 pb-3">
         {result.steps.map((step, index) => {
           if (!conclusionRevealed && index > playingIndex) return null;
           return <StepRow key={`${step.direction}-${step.hopIndex}-${index}`} step={step} active={index === playingIndex} />;

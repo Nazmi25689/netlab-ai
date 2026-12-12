@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Link, Topology, TraceStep } from '../types';
 import { simulatePing } from '../simulator';
-import { decodeTopologyFromHash, encodeTopologyToHash } from '../shareCodec';
+import { decodeTopologyFromHash, encodeTopologyToHash, parseSharePayload } from '../shareCodec';
 import { SCENARIO_PRESETS } from '../../scenarios/presets';
 
 const ospfPreset = SCENARIO_PRESETS.find((preset) => preset.id === 'teach-ospf')!;
@@ -213,6 +213,19 @@ describe('Wireshark 风格逐跳报文头透视', () => {
 });
 
 describe('shareCodec 零后端分享编解码', () => {
+  it('在导入前拒绝无法渲染的设备、半截地址和非法掩码', () => {
+    const device = ospfPreset.topology.devices[0];
+    const parse = (patch: object) => parseSharePayload(JSON.stringify({
+      v: 1, topology: { devices: [{ ...device, ...patch }], links: [] },
+    }));
+    expect(parse({})).not.toBeNull();
+    expect(parse({ position: null })).toBeNull();
+    expect(parse({ type: 'unknown' })).toBeNull();
+    expect(parse({ interfaces: [{ name: 'F0', ip: '200.10.' }] })).toBeNull();
+    expect(parse({ interfaces: [{ name: 'F0', mask: '255.255.0.255' }] })).toBeNull();
+    expect(parse({ staticRoutes: [{ destination: '0.0.0.0/45', nextHop: '10.0.0.1' }] })).toBeNull();
+  });
+
   it('编码 → 解码往返一致，且保留链路 disabled 断线状态', async () => {
     const topology = withLinkDisabled(ospfPreset.topology, isR1R3, true);
     const hash = await encodeTopologyToHash({

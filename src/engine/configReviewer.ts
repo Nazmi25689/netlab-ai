@@ -327,12 +327,65 @@ function reviewTrunkVlanMismatch(topology: Topology, issues: ConfigReviewIssue[]
   }
 }
 
-// ------------------------------------------------------------------
-// 规则 6：同时拥有私网口与公网口的路由器未配置出口 NAT
-// ------------------------------------------------------------------
+/** 按 ACL 顺序检查源地址覆盖范围，仅保留尚未匹配的区间。 */
+function natCoversSources(device: Device, cidr: string): boolean {
+  const nat = device.natOutbound;
+  if (!nat) return false;
+  if (!nat.aclId) return !nat.aclSrcCidr || cidrCovers(nat.aclSrcCidr, cidr);
+  const target = parseCidr(cidr);
+  let pending = [{ start: target.network, end: target.broadcast }];
+  for (const rule of device.acls ?? []) {
+    if (rule.aclId !== nat.aclId) continue;
+    const { network, broadcast } = parseCidr(rule.srcCidr);
+    const remaining = [];
+    for (const range of pending) {
+      if (range.end < network || range.start > broadcast) {
+        remaining.push(range);
+        continue;
+      }
+      if (rule.action === 'deny') return false;
+      if (rule.protocol !== 'any' || rule.dstCidr !== '0.0.0.0/0' || rule.dstPort !== undefined) {
+        remaining.push(range);
+        continue;
+      }
+      if (range.start < network) remaining.push({ start: range.start, end: network - 1 });
+      if (range.end > broadcast) remaining.push({ start: broadcast + 1, end: range.end });
+    }
+    if (!remaining.length) return true;
+    pending = remaining;
+  }
+  return false;
+}
+
+// 规则 6：出口 NAT 缺失或未覆盖指定实验网段
 function reviewNatOnPublicEgress(topology: Topology, issues: ConfigReviewIssue[]): void {
   for (const device of topology.devices) {
     if (device.type !== 'router') continue;
+    if (device.natRequirement) {
+      const { egressInterface, aclSrcCidr } = device.natRequirement;
+      const nat = device.natOutbound;
+      try {
+        const required = parseCidr(aclSrcCidr);
+        if (nat?.egressInterface === egressInterface && natCoversSources(device, aclSrcCidr)) continue;
+        const source = nat?.aclId ? `ACL ${nat.aclId}` : nat?.aclSrcCidr ?? '全部';
+        issues.push({
+          id: `NAT_MISSING_ON_PUBLIC_EGRESS:${device.id}:${egressInterface}`,
+          severity: 'critical',
+          deviceId: device.id,
+          deviceName: device.name,
+          interfaceName: egressInterface,
+          ruleCode: 'NAT_MISSING_ON_PUBLIC_EGRESS',
+          title: `${device.name} 的出口 NAT 未满足实验要求`,
+          detail: `从 ${egressInterface} 发出的流量需要转换源网段 ${aclSrcCidr}。` +
+            (nat ? `当前出口为 ${nat.egressInterface}，源范围为 ${source}。` : '当前未配置 NAT。'),
+          suggestion: `在 ${egressInterface} 上启用 PAT，并覆盖整个实验网段。`,
+          cliHint: `acl number 2000\n rule 5 permit source ${intToIp(required.network)} ${wildcardOf(required.prefix)}\ninterface ${egressInterface}\n nat outbound 2000`,
+        });
+      } catch {
+        // 跳过导入拓扑中无法解析的网段。
+      }
+      continue;
+    }
     const privateIface = device.interfaces.find((iface) => iface.ip && isPrivateIpv4(iface.ip));
     const publicIface = device.interfaces.find((iface) => iface.ip && !isPrivateIpv4(iface.ip));
     if (!privateIface || !publicIface) continue;

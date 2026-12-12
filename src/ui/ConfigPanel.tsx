@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import type { AclRule, Device, DeviceInterface, StaticRoute, Topology } from '../engine/types';
 import { inspectRoutingTable, isPrivateIpv4 } from '../engine/simulator';
+import { isIpv4, isValidCidr, isValidMask } from '../engine/ip';
 import CliTerminal from './CliTerminal';
 
 interface Props {
@@ -21,15 +22,41 @@ const ROUTE_BADGE: Record<'C' | 'S' | 'O', string> = {
   O: 'border border-line bg-canvas text-ink-muted',
 };
 
-function Field({ label, value, onChange, mono = true }: { label: string; value: string; onChange: (v: string) => void; mono?: boolean }) {
+interface FieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  mono?: boolean;
+  validate?: (value: string) => boolean;
+}
+
+const optionalIp = (value: string) => !value || isIpv4(value);
+const optionalMask = (value: string) => !value || isValidMask(value);
+const validVlan = (value: string) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 4094;
+
+function Field({ label, value, onChange, mono = true, validate }: FieldProps) {
+  // 地址输入到一半时保留本地草稿，路由表和导出器只读取已通过校验的值。
+  const [draft, setDraft] = useState<string>();
+  const invalid = draft !== undefined && validate && !validate(draft.trim());
   return (
-    <label className="block">
+    <label className="block min-w-0">
       <span className="mb-0.5 block text-[10px] text-ink-faint">{label}</span>
       <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={`w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none ${mono ? 'font-mono tabular-nums' : ''}`}
+        value={draft ?? value}
+        aria-label={label}
+        aria-invalid={invalid}
+        onChange={(e) => validate ? setDraft(e.target.value) : onChange(e.target.value)}
+        onBlur={() => {
+          if (draft !== undefined && !invalid && draft.trim() !== value) onChange(draft.trim());
+          setDraft(undefined);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setDraft(undefined);
+        }}
+        className={`w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none aria-invalid:border-danger ${mono ? 'font-mono tabular-nums' : ''}`}
       />
+      {invalid && <span className="text-[10px] text-danger-deep">格式有误，离开时恢复原值</span>}
     </label>
   );
 }
@@ -158,7 +185,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
           />
         </div>
       ) : (
-    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
+    <div key={device.id} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
       <Field label="设备名" value={device.name} onChange={(v) => update({ name: v })} mono={false} />
 
       {device.type === 'router' && topology && (
@@ -238,14 +265,15 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 </button>
               </div>
               <div className="mt-1 grid grid-cols-2 gap-1">
-                <Field label="IP" value={iface.ip ?? ''} onChange={(v) => updateInterface(idx, { ip: v || undefined })} />
-                <Field label="掩码" value={iface.mask ?? ''} onChange={(v) => updateInterface(idx, { mask: v || undefined })} />
+                <Field label="IP" validate={optionalIp} value={iface.ip ?? ''} onChange={(v) => updateInterface(idx, { ip: v || undefined })} />
+                <Field label="掩码" validate={optionalMask} value={iface.mask ?? ''} onChange={(v) => updateInterface(idx, { mask: v || undefined })} />
                 {(device.type === 'pc' || device.type === 'server') && (
-                  <Field label="网关" value={iface.gateway ?? ''} onChange={(v) => updateInterface(idx, { gateway: v || undefined })} />
+                  <Field label="网关" validate={optionalIp} value={iface.gateway ?? ''} onChange={(v) => updateInterface(idx, { gateway: v || undefined })} />
                 )}
                 {device.type === 'switch' && (iface.mode ?? 'access') === 'access' && (
                   <Field
                     label="PVID"
+                    validate={validVlan}
                     value={String(iface.pvid ?? 1)}
                     onChange={(v) => updateInterface(idx, { pvid: Number(v) || 1 })}
                   />
@@ -253,8 +281,9 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 {device.type === 'switch' && iface.mode === 'trunk' && (
                   <Field
                     label="允许 VLAN（逗号分隔）"
+                    validate={(value) => !value || value.split(',').every((item) => validVlan(item.trim()))}
                     value={(iface.allowedVlans ?? []).join(',')}
-                    onChange={(v) => updateInterface(idx, { allowedVlans: v.split(',').map((s) => Number(s.trim())).filter((n) => !Number.isNaN(n) && n > 0) })}
+                    onChange={(v) => updateInterface(idx, { allowedVlans: v ? [...new Set(v.split(',').map(Number))] : undefined })}
                   />
                 )}
               </div>
@@ -275,17 +304,8 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
             <div className="space-y-1.5">
               {(device.staticRoutes ?? []).map((route, idx) => (
                 <div key={idx} className="flex items-center gap-1 rounded border border-line bg-white p-1.5">
-                  <input
-                    value={route.destination}
-                    onChange={(e) => updateRoute(idx, { destination: e.target.value })}
-                    className="w-28 rounded border border-line px-1 py-0.5 font-mono text-[10px]"
-                  />
-                  <span className="text-[10px] text-ink-faint">via</span>
-                  <input
-                    value={route.nextHop}
-                    onChange={(e) => updateRoute(idx, { nextHop: e.target.value })}
-                    className="flex-1 rounded border border-line px-1 py-0.5 font-mono text-[10px]"
-                  />
+                  <Field label="目标网段" validate={isValidCidr} value={route.destination} onChange={(destination) => updateRoute(idx, { destination })} />
+                  <Field label="下一跳" validate={isIpv4} value={route.nextHop} onChange={(nextHop) => updateRoute(idx, { nextHop })} />
                   <button onClick={() => removeRoute(idx)} aria-label={`删除静态路由 ${route.destination}`} className="text-ink-faint hover:text-danger">
                     <Trash2 size={10} />
                   </button>
@@ -311,6 +331,10 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 onChange={(e) => {
                   if (!e.target.checked) {
                     update({ natOutbound: undefined });
+                    return;
+                  }
+                  if (device.natRequirement) {
+                    update({ natOutbound: { ...device.natRequirement } });
                     return;
                   }
                   // 默认选公网侧接口作为出口
@@ -391,8 +415,8 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 <button onClick={() => removeAcl(idx)} aria-label={`删除 ACL 规则 ${rule.id}`} className="ml-auto text-ink-faint hover:text-danger"><Trash2 size={10} /></button>
               </div>
               <div className="mt-1 grid grid-cols-2 items-end gap-1">
-                <Field label="源 CIDR" value={rule.srcCidr} onChange={(v) => updateAcl(idx, { srcCidr: v })} />
-                <Field label="目的 CIDR" value={rule.dstCidr} onChange={(v) => updateAcl(idx, { dstCidr: v })} />
+                <Field label="源 CIDR" validate={isValidCidr} value={rule.srcCidr} onChange={(v) => updateAcl(idx, { srcCidr: v })} />
+                <Field label="目的 CIDR" validate={isValidCidr} value={rule.dstCidr} onChange={(v) => updateAcl(idx, { dstCidr: v })} />
                 <label className="block">
                   <span className="mb-0.5 block text-[10px] text-ink-faint">协议</span>
                   <select

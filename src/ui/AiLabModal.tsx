@@ -264,12 +264,12 @@ export default function AiLabModal({
         }),
       });
       if (!resp.ok) {
-        const text = await resp.text().catch(() => '');
-        throw new Error(`HTTP ${resp.status} ${resp.statusText} ${text.slice(0, 200)}`);
+        throw new Error(`接口返回 HTTP ${resp.status}，请检查接口地址、密钥和模型权限`);
       }
       const data = await resp.json();
       const content: string | undefined = data?.choices?.[0]?.message?.content;
       if (!content) throw new Error('模型返回为空');
+      if (content.includes(key)) throw new Error('接口返回了敏感信息，已停止处理');
 
       const parsed = parseModelTopology(content);
       if (!parsed.ok || !parsed.topology) {
@@ -669,10 +669,13 @@ export default function AiLabModal({
               className="flex w-full items-center gap-1.5 px-2.5 py-2 text-[11px] font-semibold text-ink-muted"
             >
               {showAdvanced ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-              高级：接入真视觉大模型（OpenAI 兼容 /v1/chat/completions，Key 只存浏览器）
+              高级：接入视觉大模型（OpenAI 兼容 /v1/chat/completions）
             </button>
             {showAdvanced && (
               <div className="space-y-2 border-t border-line p-2.5">
+                <p className="text-xs leading-5 text-ink-muted">
+                  识图时，浏览器会将密钥和图片发送给指定接口，并将密钥保存在此浏览器中。请核对接口地址，避免在公用电脑上填写。模拟答辩单独填写密钥，不会读取这里的密钥。
+                </p>
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block">
                     <span className="mb-0.5 block text-[10px] text-ink-faint">API Key</span>
@@ -703,6 +706,10 @@ export default function AiLabModal({
                     />
                   </label>
                 </div>
+                <button type="button" disabled={visionBusy} className="text-xs text-brand underline" onClick={() => {
+                  setApiKey('');
+                  localStorage.removeItem(API_KEY_STORAGE);
+                }}>清除本机识图密钥</button>
                 {visionError && <p className="text-[11px] text-danger-deep">{visionError}</p>}
                 <button
                   onClick={handleVisionGenerate}
