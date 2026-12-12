@@ -8,6 +8,21 @@ export function isIpv4(value: string): boolean {
   return m.slice(1).every((part) => Number(part) >= 0 && Number(part) <= 255);
 }
 
+/** 非法 IPv4 的具体原因：空输入 / 格式错误 / 某一段超出 0~255 */
+export type Ipv4Issue = 'empty' | 'format' | 'range';
+
+/**
+ * 复用 isIpv4 判定合法性，并区分非法原因，供界面给出明确提示。
+ * 合法地址返回 null；空输入、格式错误、超出 IPv4 范围分别返回对应原因。
+ */
+export function ipv4Issue(value: string): Ipv4Issue | null {
+  const trimmed = value.trim();
+  if (trimmed === '') return 'empty';
+  if (isIpv4(trimmed)) return null;
+  // 点分四段但某段 > 255（如 999.1.1.1）归为「超出范围」，其余归为「格式错误」
+  return IPV4_RE.test(trimmed) ? 'range' : 'format';
+}
+
 export function ipToInt(ip: string): number {
   const m = IPV4_RE.exec(ip.trim());
   if (!m) throw new Error(`非法 IPv4 地址: ${ip}`);

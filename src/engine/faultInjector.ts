@@ -604,6 +604,44 @@ export function injectRandomFaults(topology: Topology, count: 1 | 2, seed: numbe
   };
 }
 
+// ------------------------------------------------------------------
+// 考场会话（UI 状态与单测共用）
+// ------------------------------------------------------------------
+
+export interface ExamSession {
+  /** 当前进行中的考题；null = 未开考或已结束 */
+  exam: InjectedExam | null;
+  /** 已查看的阶梯提示条数（每条扣 HINT_PENALTY 分） */
+  hintCount: number;
+  /** 已揭晓的阶梯提示 */
+  revealed: ExamHint[];
+}
+
+/** 空闲考场：没有进行中的考题 */
+export function emptyExamSession(): ExamSession {
+  return { exam: null, hintCount: 0, revealed: [] };
+}
+
+/**
+ * 提交验通（考场唯一判分入口）：
+ * - 始终使用本场考题保存的源设备与目标 IP 判分，不受「自由选点 Ping」当前选择影响；
+ * - 没有进行中的考题（未开考 / 已被整张拓扑替换而结束）时返回 null，不出分。
+ */
+export function submitExam(topology: Topology, session: ExamSession): ExamGrade | null {
+  const exam = session.exam;
+  if (!exam || exam.faults.length === 0) return null;
+  return gradeExam(topology, exam.srcDeviceId, exam.dstIp, { hintCount: session.hintCount });
+}
+
+/**
+ * 结束当前考题：只清考场状态，不还原拓扑。
+ * 用于「退出考场」以及「整张拓扑被替换」（切场景 / 重置 / JSON 导入 / AI 加载 / 分享链接）时收掉原考题。
+ */
+export function endExamSession(session: ExamSession): ExamSession {
+  if (!session.exam && session.hintCount === 0 && session.revealed.length === 0) return session;
+  return emptyExamSession();
+}
+
 /** 提交验通：用 simulatePing 判定是否双向全绿，并按已用提示数扣分 */
 export function gradeExam(
   topology: Topology,

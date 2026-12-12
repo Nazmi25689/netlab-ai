@@ -25,21 +25,24 @@ import AiLabModal, { type HunterAnswerPayload } from './ui/AiLabModal';
 import LearningProfileModal from './ui/LearningProfileModal';
 import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
 
-import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenarios/presets';
+import { SCENARIO_PRESETS, DEFAULT_PRESET, grantsClearance, type ScenarioPreset } from './scenarios/presets';
 import { simulatePing } from './engine/simulator';
 import { applyFix } from './engine/fixApplier';
 import { reviewTopologyConfig, type ConfigReviewIssue } from './engine/configReviewer';
 import { decodeTopologyFromHash, type SharePayload } from './engine/shareCodec';
 import {
   DEFAULT_EXAM_SEED,
-  gradeExam,
+  emptyExamSession,
+  endExamSession,
   injectRandomFaults,
   revealNextHint,
+  submitExam,
   type ExamGrade,
-  type ExamHint,
+  type ExamSession,
   type InjectedExam,
 } from './engine/faultInjector';
 import {
+  diagnosisMistakeOf,
   dimensionOfFaultKind,
   recordIrrelevantClick,
   recordMistake,
@@ -128,11 +131,9 @@ export default function App() {
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   // ---- 第八阶段：盲排考场 / 错题画像 ----
   const [showProfile, setShowProfile] = useState(false);
-  const [examOn, setExamOn] = useState(false);
   const [examCount, setExamCount] = useState<1 | 2>(1);
-  const [exam, setExam] = useState<InjectedExam | null>(null);
-  const [examHintsUsed, setExamHintsUsed] = useState(0);
-  const [examRevealed, setExamRevealed] = useState<ExamHint[]>([]);
+  // 考场会话：考题 + 已用提示数 + 已揭晓提示；exam 为 null 即「未开考 / 已结束」
+  const [examSession, setExamSession] = useState<ExamSession>(emptyExamSession);
   const [examElapsed, setExamElapsed] = useState(0);
   const [examGrade, setExamGrade] = useState<ExamGrade | null>(null);
   const [examNotice, setExamNotice] = useState<string | null>(null);
@@ -144,8 +145,11 @@ export default function App() {
   // 开考前保存的基线，退出考场时原样还原
   const examBaseRef = useRef<{ topology: Topology; scenarioId: string; srcDeviceId: string; dstIp: string } | null>(null);
   const examSeedRef = useRef<number>(DEFAULT_EXAM_SEED);
+  const examSessionRef = useRef<ExamSession>(examSession);
+  examSessionRef.current = examSession;
   const examRef = useRef<InjectedExam | null>(null);
-  examRef.current = exam;
+  examRef.current = examSession.exam;
+  const examOn = examSession.exam !== null;
   const topologyRef = useRef<Topology>(topology);
   topologyRef.current = topology;
   // 诊断动画定时器（runDiagnosis 专属）
@@ -157,6 +161,8 @@ export default function App() {
   // 供定时器回调读取最新场景 id
   const activeScenarioIdRef = useRef<string>(activeScenarioId);
   activeScenarioIdRef.current = activeScenarioId;
+  // 最近一次发包诊断实际使用的源设备与目标 IP（一键修复后按原目标重测）
+  const lastDiagnosisRef = useRef<{ src: string; dst: string } | null>(null);
   // 自动导览期间不写错题画像（演示丢包不应污染用户真实记录）
   const tourActiveRef = useRef(false);
   tourActiveRef.current = tourActive;
@@ -183,6 +189,23 @@ export default function App() {
     );
   }, [topology, anim, setNodes]);
 
+  const clearDiagTimers = useCallback(() => {
+    diagTimersRef.current.forEach((t) => window.clearTimeout(t));
+    diagTimersRef.current = [];
+  }, []);
+
+  // 整张拓扑被替换（切场景 / 重置 / JSON 导入 / AI 加载 / 分享链接）时结束当前考题：
+  // 只清考场状态，不还原开考前的基线拓扑——新拓扑是用户主动换上的，必须保留
+  const endExamForTopologyReplace = useCallback(() => {
+    clearDiagTimers();
+    if (!examSessionRef.current.exam) return;
+    examBaseRef.current = null;
+    setExamSession(endExamSession(examSessionRef.current));
+    setExamElapsed(0);
+    setExamGrade(null);
+    setExamNotice('原考题已结束：整张拓扑已被替换，需要重新出题。');
+  }, [clearDiagTimers]);
+
   // 地址栏 #topo= 分享片段 → 还原拓扑（含断线状态与源目 IP）
   // 首次加载与 hash 变化（把分享链接粘到当前标签页地址栏）都要处理
   const hashLoadTokenRef = useRef(0);
@@ -194,6 +217,7 @@ export default function App() {
     void decodeTopologyFromHash(hash).then((payload) => {
       if (token !== hashLoadTokenRef.current || !payload) return;
       const topo = payload.topology;
+      endExamForTopologyReplace();
       setTopology(topo);
       setResult(null);
       setAnim(IDLE_ANIMATION);
@@ -209,7 +233,7 @@ export default function App() {
       if (payload.dstIp) setDstIp(payload.dstIp);
       setShareNotice('已从分享链接加载拓扑');
     });
-  }, []);
+  }, [endExamForTopologyReplace]);
 
   useEffect(() => {
     loadTopologyFromHash();
@@ -228,11 +252,6 @@ export default function App() {
     update();
     mq.addEventListener('change', update);
     return () => mq.removeEventListener('change', update);
-  }, []);
-
-  const clearDiagTimers = useCallback(() => {
-    diagTimersRef.current.forEach((t) => window.clearTimeout(t));
-    diagTimersRef.current = [];
   }, []);
 
   const clearTourTimers = useCallback(() => {
@@ -339,21 +358,20 @@ export default function App() {
       setAnim(IDLE_ANIMATION);
       setPlayingIndex(-1);
       setConclusionRevealed(false);
+      // 记住本次诊断实际使用的源目：一键修复后按原目标重测，不跟随自由选点 Ping 的后续改动
+      lastDiagnosisRef.current = { src, dst };
+      // 诊断开始时的场景快照：动画播放期间用户可能已经切走场景，徽章不能记到别的场景头上
+      const scenarioIdAtStart = activeScenarioIdRef.current;
+      const presetAtStart = SCENARIO_PRESETS.find((p) => p.id === scenarioIdAtStart);
+
       const r = simulatePing(topo, src, dst);
       setResult(r);
       setRightTab('diag');
 
-      // 错题画像：记录发包诊断命中的丢包类型（盲排考场与自动导览内不记录，避免剧透 / 污染真实画像）
-      if (!r.success && r.failure && !examRef.current && !tourActiveRef.current) {
-        const kind = r.failure.fixSuggestion?.kind ?? 'check-ip-config';
-        recordMistake({
-          source: 'diagnosis',
-          faultKind: kind,
-          title: `发包诊断丢包：${r.failure.deviceName}（${kind}）`,
-          detail: r.failure.humanSummary,
-          scenarioId: activeScenarioIdRef.current !== 'custom' ? activeScenarioIdRef.current : undefined,
-        });
-      }
+      // 错题画像：只记录真实协议丢包；输入不合法（空 / 格式错误 / 超出 IPv4 范围）不算错题。
+      // 盲排考场与自动导览内不记录，避免剧透 / 污染真实画像
+      const mistake = diagnosisMistakeOf(r, scenarioIdAtStart !== 'custom' ? scenarioIdAtStart : undefined);
+      if (mistake && !examRef.current && !tourActiveRef.current) recordMistake(mistake);
 
       // 逐跳播放动画
       r.steps.forEach((_step, idx) => {
@@ -371,12 +389,21 @@ export default function App() {
         setConclusionRevealed(true);
         // 手机端：动画播完、结论揭晓时自动展开诊断面板，让用户紧接着看到结论与一键修复
         if (isMobile) setMobilePanel('right');
-        // 闯关场景：修复后 Ping 通则授予通关徽章
-        if (r.success) {
+        // 闯关场景：只有「本次成功诊断的源设备与目标 = 当前场景要求的源目」且诊断期间场景未切换，才授予通关徽章
+        if (
+          grantsClearance({
+            success: r.success,
+            preset: presetAtStart,
+            scenarioIdAtStart,
+            scenarioIdNow: activeScenarioIdRef.current,
+            src,
+            dst,
+          })
+        ) {
           setCleared((prev) => {
-            if (prev.has(activeScenarioIdRef.current)) return prev;
+            if (prev.has(scenarioIdAtStart)) return prev;
             const next = new Set(prev);
-            next.add(activeScenarioIdRef.current);
+            next.add(scenarioIdAtStart);
             return next;
           });
         }
@@ -395,9 +422,10 @@ export default function App() {
       clearDiagTimers();
       const next = applyFix(topology, step.fixSuggestion);
       setTopology(next);
-      // 等拓扑更新完再重测
+      // 等拓扑更新完再重测：按「上一次诊断的原目标」重测，而不是自由选点 Ping 当前的值
+      const pair = lastDiagnosisRef.current ?? { src: srcDeviceId, dst: dstIp };
       const t = window.setTimeout(() => {
-        runDiagnosis(next, srcDeviceId, dstIp);
+        runDiagnosis(next, pair.src, pair.dst);
         setApplying(false);
       }, 50);
       diagTimersRef.current.push(t);
@@ -406,7 +434,9 @@ export default function App() {
   );
 
   // 切换到某个预设场景（自动填入预设源目；重置时自动恢复所有被断开的链路）
+  // 整张拓扑被替换 → 原考题作废
   const applyScenario = (preset: ScenarioPreset) => {
+    endExamForTopologyReplace();
     clearDiagTimers();
     setTopology({
       ...preset.topology,
@@ -422,9 +452,10 @@ export default function App() {
     setDstIp(preset.dstIp);
   };
 
-  // 导入拓扑 JSON：还原到主画布
+  // 导入拓扑 JSON：还原到主画布（整张拓扑被替换 → 原考题作废）
   const handleImportTopology = (payload: SharePayload) => {
     takeOver();
+    endExamForTopologyReplace();
     clearDiagTimers();
     setTopology(payload.topology);
     setResult(null);
@@ -442,9 +473,10 @@ export default function App() {
     setShareNotice('已从 JSON 文件导入拓扑');
   };
 
-  // AI 验真弹窗：把某套拓扑加载到主画布
+  // AI 验真弹窗：把某套拓扑加载到主画布（整张拓扑被替换 → 原考题作废）
   const handleLoadTopology = (topo: Topology, src: string, dst: string) => {
     takeOver();
+    endExamForTopologyReplace();
     clearDiagTimers();
     setTopology(topo);
     setResult(null);
@@ -622,10 +654,7 @@ export default function App() {
         };
       }
 
-      setExam(next);
-      setExamOn(true);
-      setExamHintsUsed(0);
-      setExamRevealed([]);
+      setExamSession({ exam: next, hintCount: 0, revealed: [] });
       setExamElapsed(0);
       setExamGrade(null);
       setExamNotice(notice);
@@ -642,10 +671,7 @@ export default function App() {
     clearDiagTimers();
     const base = examBaseRef.current;
     examBaseRef.current = null;
-    setExam(null);
-    setExamOn(false);
-    setExamHintsUsed(0);
-    setExamRevealed([]);
+    setExamSession(endExamSession(examSessionRef.current));
     setExamElapsed(0);
     setExamGrade(null);
     setExamNotice(null);
@@ -660,24 +686,30 @@ export default function App() {
 
   // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」
   const handleRevealHint = useCallback(() => {
-    const current = examRef.current;
+    const session = examSessionRef.current;
+    const current = session.exam;
     if (!current) return;
-    const hint = revealNextHint(current, examHintsUsed);
+    const hint = revealNextHint(current, session.hintCount);
     if (!hint) return;
-    setExamHintsUsed((used) => used + 1);
-    setExamRevealed((prev) => [...prev, hint]);
+    setExamSession({
+      exam: current,
+      hintCount: session.hintCount + 1,
+      revealed: [...session.revealed, hint],
+    });
     recordMistake({
       source: 'exam-hint',
       faultKind: current.faults[hint.faultIndex]?.kind,
       title: `盲排考场：查看第 ${hint.level} 级提示`,
       detail: hint.text,
     });
-  }, [examHintsUsed]);
+  }, []);
 
-  // 提交验通：simulatePing 双向全绿即过关
+  // 提交验通：始终用本场考题保存的源设备与目标 IP 判分（自由选点 Ping 只用于排查，不参与判分）
   const handleSubmitExam = useCallback(() => {
-    const current = examRef.current;
-    const grade = gradeExam(topologyRef.current, srcDeviceId, dstIp, { hintCount: examHintsUsed });
+    const session = examSessionRef.current;
+    const current = session.exam;
+    const grade = submitExam(topologyRef.current, session);
+    if (!grade) return;
     setExamGrade(grade);
     if (grade.passed) {
       const dimensions = new Set<SkillDimension>(
@@ -692,7 +724,7 @@ export default function App() {
       title: '盲排考场：提交验通未通过',
       detail: grade.summary,
     });
-  }, [dstIp, examHintsUsed, srcDeviceId]);
+  }, []);
 
   // 排障工具箱：一键打开选中设备的 CLI 终端并执行诊断命令
   const runToolboxCommand = useCallback(
@@ -737,10 +769,10 @@ export default function App() {
       }
       const preset = SCENARIO_PRESETS.find((p) => p.id === mistake.scenarioId);
       if (!preset) return;
-      if (examOn) exitExam();
+      // applyScenario 会整张替换拓扑并自动结束当前考题
       applyScenario(preset);
     },
-    [examOn, exitExam, takeOver],
+    [takeOver],
   );
 
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
@@ -759,8 +791,7 @@ export default function App() {
   }, [clearTourTimers]);
 
   const startTour = useCallback(() => {
-    // 开演前先清场：退出盲排考场、关掉所有弹窗，回到默认故障场景
-    if (examOn) exitExam();
+    // 开演前先清场：关掉所有弹窗，回到默认故障场景（applyScenario 会自动结束盲排考题）
     setShowCli(false);
     setShowAiLab(false);
     setShowProfile(false);
@@ -872,7 +903,7 @@ export default function App() {
     later(() => {
       finishTour();
     }, 62000);
-  }, [examOn, exitExam, finishTour, isMobile, runDiagnosis]);
+  }, [finishTour, isMobile, runDiagnosis]);
 
   const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
 
@@ -1108,13 +1139,13 @@ export default function App() {
                     {String(examElapsed % 60).padStart(2, '0')}
                   </span>
                   <span className="font-mono text-[10px] tabular-nums text-ink-muted">
-                    提示 {examHintsUsed} / {exam?.hints.length ?? 0}
+                    提示 {examSession.hintCount} / {examSession.exam?.hints.length ?? 0}
                   </span>
                 </div>
 
                 <button
                   onClick={handleRevealHint}
-                  disabled={!exam || examHintsUsed >= exam.hints.length}
+                  disabled={!examSession.exam || examSession.hintCount >= examSession.exam.hints.length}
                   className="flex w-full items-center justify-center gap-1 rounded border border-warn bg-warn-soft px-2 py-1 text-[11px] font-semibold text-ink hover:bg-warn hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Lightbulb size={11} /> 阶梯提示（每次 -10 分）
@@ -1156,10 +1187,10 @@ export default function App() {
                   </div>
                 )}
 
-                {examGrade?.passed && exam && (
+                {examGrade?.passed && examSession.exam && (
                   <div className="rounded border border-line bg-white p-1.5 text-[10px] leading-snug text-ink">
                     <div className="font-semibold text-ink-muted">答案揭晓</div>
-                    {exam.faults.map((fault, index) => (
+                    {examSession.exam.faults.map((fault, index) => (
                       <div key={`${fault.kind}-${index}`} className="mt-0.5 break-words">
                         · {fault.title}；{fault.fixHint}
                       </div>
@@ -1167,9 +1198,9 @@ export default function App() {
                   </div>
                 )}
 
-                {examRevealed.length > 0 && (
+                {examSession.revealed.length > 0 && (
                   <ol className="space-y-1">
-                    {examRevealed.map((hint, index) => (
+                    {examSession.revealed.map((hint, index) => (
                       <li
                         key={`${hint.level}-${hint.faultIndex}-${index}`}
                         className="break-words rounded border border-warn bg-warn-soft p-1.5 text-[10px] leading-snug text-ink"

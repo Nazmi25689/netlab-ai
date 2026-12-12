@@ -11,7 +11,7 @@ import type {
   TraceStep,
   VlanAction,
 } from './types';
-import { interfaceCidr, intToIp, ipInCidr, isIpv4, maskToPrefix, normalizeCidr, prefixToMask } from './ip';
+import { interfaceCidr, intToIp, ipInCidr, ipv4Issue, isIpv4, maskToPrefix, normalizeCidr, prefixToMask } from './ip';
 
 const MAX_HOPS = 32;
 const DEFAULT_TTL = 64;
@@ -1559,17 +1559,32 @@ export function simulatePing(
     return { ...base, success: false, failure, summary: `Ping 不通：源设备 ${srcDeviceId} 不存在。`, steps: [failure], forward: [failure] };
   }
 
-  if (!isIpv4(dstIp)) {
+  const dstIssue = ipv4Issue(dstIp);
+  if (dstIssue) {
+    const humanSummary =
+      dstIssue === 'empty'
+        ? '还没有填写目标 IP 地址，请先在左侧「自由选点 Ping」里填一个目标 IP 再发包。'
+        : dstIssue === 'range'
+          ? `目标地址 ${dstIp} 的某一段超出了 0~255，不是合法的 IPv4 地址。`
+          : `目标地址 ${dstIp} 不是合法的 IPv4 地址（应为 a.b.c.d 四个 0~255 的数字），无法发起 Ping。`;
     const failure = makeStep({
       direction: 'forward',
       deviceId: srcDevice.id,
       deviceName: srcDevice.name,
       layer: 'L3',
       status: 'drop',
-      humanSummary: `目标地址 ${dstIp} 不是合法的 IPv4 地址，无法发起 Ping。`,
-      techDetail: `dstIp=${dstIp} 未通过 IPv4 格式校验。`,
+      humanSummary,
+      techDetail: `dstIp=${dstIp} 未通过 IPv4 校验（${dstIssue}）。`,
     });
-    return { ...base, success: false, failure, summary: `Ping 不通：目标地址不合法。`, steps: [failure], forward: [failure] };
+    return {
+      ...base,
+      success: false,
+      invalidInput: true,
+      failure,
+      summary: `未发包：目标地址不合法（${dstIssue === 'empty' ? '空输入' : dstIssue === 'range' ? '超出 IPv4 范围' : '格式错误'}）。`,
+      steps: [failure],
+      forward: [failure],
+    };
   }
 
   const srcIface = pickSourceIp(ctx, srcDevice, dstIp);

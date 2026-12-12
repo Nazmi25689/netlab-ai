@@ -8,6 +8,8 @@
  * 因此本模块所有函数都可以在测试里直接调用。
  */
 
+import type { PingResult } from './types';
+
 export type SkillDimension = 'route' | 'vlan' | 'acl' | 'ospf' | 'natGateway';
 
 export interface DimensionMeta {
@@ -204,6 +206,26 @@ const FAULT_DIMENSION: Record<string, SkillDimension> = {
 /** 故障类型 → 能力维度（未知类型归入「路由」） */
 export function dimensionOfFaultKind(kind: string): SkillDimension {
   return FAULT_DIMENSION[kind] ?? 'route';
+}
+
+/**
+ * 发包诊断 → 错题记录（纯函数，UI 与单测共用）：
+ * - 成功或没有丢包点 → null；
+ * - 输入不合法（目标 IP 为空 / 格式错误 / 超出 IPv4 范围）→ null：这是操作错误而非协议故障，
+ *   错题数与能力分必须保持不变；
+ * - 合法 IP 发生真实协议丢包 → 返回错题记录（如漏配回程路由仍归入「路由」维度）。
+ */
+export function diagnosisMistakeOf(result: PingResult, scenarioId?: string): MistakeInput | null {
+  if (result.success || !result.failure) return null;
+  if (result.invalidInput) return null;
+  const kind = result.failure.fixSuggestion?.kind ?? 'check-ip-config';
+  return {
+    source: 'diagnosis',
+    faultKind: kind,
+    title: `发包诊断丢包：${result.failure.deviceName}（${kind}）`,
+    detail: result.failure.humanSummary,
+    scenarioId,
+  };
 }
 
 /** 没有任何记录时的基准分：避免雷达图塌成一片空白 */

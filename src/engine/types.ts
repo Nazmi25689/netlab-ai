@@ -221,4 +221,9 @@ export interface PingResult {
   failure?: TraceStep;
   /** 一句话总体结论 */
   summary: string;
+  /**
+   * 输入不合法（目标 IP 为空 / 格式错误 / 超出 IPv4 范围）：属于操作错误而非协议故障，
+   * 界面给出明确提示，且不计入错题画像。
+   */
+  invalidInput?: boolean;
 }

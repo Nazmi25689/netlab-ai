@@ -469,3 +469,21 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
 
 /** 默认首屏 = 闯关 ⑤ 宿舍电脑连不上教务系统 */
 export const DEFAULT_PRESET = dormAcl;
+
+/**
+ * 关卡徽章判定：只有「本次成功诊断的源设备与目标 = 当前场景要求的源目」且「诊断期间场景未切换」才授予通关徽章。
+ * 自由选点 Ping 自己、Ping 别的 IP、或者诊断期间切了场景，都不给徽章。
+ */
+export function grantsClearance(options: {
+  success: boolean;
+  preset: ScenarioPreset | undefined;
+  scenarioIdAtStart: string;
+  scenarioIdNow: string;
+  src: string;
+  dst: string;
+}): boolean {
+  const { success, preset, scenarioIdAtStart, scenarioIdNow, src, dst } = options;
+  if (!success || !preset) return false;
+  if (scenarioIdAtStart !== scenarioIdNow) return false;
+  return src === preset.srcDeviceId && dst === preset.dstIp;
+}
