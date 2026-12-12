@@ -180,7 +180,7 @@ export function buildReportHtml(input: {
 </head>
 <body>
   <h1>${esc(input.title)}</h1>
-  <div class="meta">生成时间：${now.toLocaleString('zh-CN')} · NetLab AI 拓扑诊所</div>
+  <div class="meta">生成时间：${now.toLocaleString('zh-CN')} · NetLab AI 拓扑诊所 v3.0</div>
 
   <h2>一、实验目标</h2>
   ${briefHtml}

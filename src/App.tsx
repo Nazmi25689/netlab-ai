@@ -13,7 +13,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X } from 'lucide-react';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X, Lightbulb, Wrench, CheckCircle2 } from 'lucide-react';
 
 import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
@@ -21,7 +21,8 @@ import DiagnosticPanel from './ui/DiagnosticPanel';
 import ConfigPanel from './ui/ConfigPanel';
 import ReviewPanel from './ui/ReviewPanel';
 import CliExportModal from './ui/CliExportModal';
-import AiLabModal from './ui/AiLabModal';
+import AiLabModal, { type HunterAnswerPayload } from './ui/AiLabModal';
+import LearningProfileModal from './ui/LearningProfileModal';
 import { IDLE_ANIMATION, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
 
 import { SCENARIO_PRESETS, DEFAULT_PRESET, type ScenarioPreset } from './scenarios/presets';
@@ -29,6 +30,23 @@ import { simulatePing } from './engine/simulator';
 import { applyFix } from './engine/fixApplier';
 import { reviewTopologyConfig, type ConfigReviewIssue } from './engine/configReviewer';
 import { decodeTopologyFromHash, type SharePayload } from './engine/shareCodec';
+import {
+  DEFAULT_EXAM_SEED,
+  gradeExam,
+  injectRandomFaults,
+  revealNextHint,
+  type ExamGrade,
+  type ExamHint,
+  type InjectedExam,
+} from './engine/faultInjector';
+import {
+  dimensionOfFaultKind,
+  recordIrrelevantClick,
+  recordMistake,
+  recordSuccess,
+  type MistakeRecord,
+  type SkillDimension,
+} from './engine/learningProfile';
 import type { Device, DeviceType, Link, PingResult, Topology, TraceStep } from './engine/types';
 
 const nodeTypes = { device: DeviceNode };
@@ -65,11 +83,12 @@ interface TourStep {
 }
 
 const TOUR_STEPS: TourStep[] = [
-  { label: '① 排障：R1 爆红揪出 ACL 顺序写反', hint: '发包诊断中——注意右侧逐跳面板，R1 会爆红并指出 ACL 顺序写反' },
-  { label: '② 一键修复并重测：全绿通关', hint: '自动应用修复，去程 + 回程全绿，右上角拿到「已通关」徽章' },
-  { label: '③ 剪断 OSPF 主链路：实时路由表重收敛', hint: '自动切断 R1 ↔ R3，R1 实时路由表改走 R2，发包自动绕行全绿通' },
-  { label: '④ 导出 CLI / A4 报告 / URL 分享', hint: '导出弹窗依次展示华为、思科配置、A4 实验报告与零后端分享链接' },
-  { label: '⑤ AI 建网验真：识图→引擎验真→纠错', hint: '自动跑通一次防幻觉 3 步流水线，最终停在结果页供你亲自体验' },
+  { label: '① 宿舍 ACL 爆红排障', hint: '发包诊断中——右侧逐跳面板里 R1 爆红，指出 ACL 3000 顺序写反' },
+  { label: '② 一键修复通关', hint: '自动应用修复，去程 + 回程全绿，顶栏亮起「已通关」徽章' },
+  { label: '③ OSPF 断线重收敛 + 实时 RIB', hint: '剪断 R1 ↔ R3 主链路，R1 实时路由表改走 R2，发包自动绕行全绿' },
+  { label: '④ 配置 Code Review 跳设备 + CLI 查表', hint: '静态审查逐条列坑，点问题卡片直达设备，并在 CLI 终端里 display 查表' },
+  { label: '⑤ AI 建网验真 / 幻觉猎手', hint: '识图 → 引擎验真 → 自动纠错 3 步流水线，随后切到幻觉猎手挑战题' },
+  { label: '⑥ 错题画像与导出 A4 报告', hint: '5 维能力雷达 + 错题回放，最后导出 A4 实验报告' },
 ];
 
 export default function App() {
@@ -105,6 +124,28 @@ export default function App() {
   const [aiLabAutoRun, setAiLabAutoRun] = useState(false);
   // 分享链接 / JSON 导入后的可关闭轻量提示
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  // ---- 第八阶段：盲排考场 / 错题画像 ----
+  const [showProfile, setShowProfile] = useState(false);
+  const [examOn, setExamOn] = useState(false);
+  const [examCount, setExamCount] = useState<1 | 2>(1);
+  const [exam, setExam] = useState<InjectedExam | null>(null);
+  const [examHintsUsed, setExamHintsUsed] = useState(0);
+  const [examRevealed, setExamRevealed] = useState<ExamHint[]>([]);
+  const [examElapsed, setExamElapsed] = useState(0);
+  const [examGrade, setExamGrade] = useState<ExamGrade | null>(null);
+  const [examNotice, setExamNotice] = useState<string | null>(null);
+  // 排障工具箱：一键打开选中设备的 CLI 终端并执行一条命令
+  const [pendingCli, setPendingCli] = useState<{ id: number; huawei: string; cisco: string } | null>(null);
+  // AI 弹窗默认 Tab 与挑战题（错题本「重做此题」用）
+  const [aiLabTab, setAiLabTab] = useState<'verify' | 'hunter'>('verify');
+  const [aiLabChallengeId, setAiLabChallengeId] = useState<string | undefined>(undefined);
+  // 开考前保存的基线，退出考场时原样还原
+  const examBaseRef = useRef<{ topology: Topology; scenarioId: string; srcDeviceId: string; dstIp: string } | null>(null);
+  const examSeedRef = useRef<number>(DEFAULT_EXAM_SEED);
+  const examRef = useRef<InjectedExam | null>(null);
+  examRef.current = exam;
+  const topologyRef = useRef<Topology>(topology);
+  topologyRef.current = topology;
   // 诊断动画定时器（runDiagnosis 专属）
   const diagTimersRef = useRef<number[]>([]);
   // React Flow 实例（新增设备后自动 fitView）
@@ -236,7 +277,8 @@ export default function App() {
       const step = steps[i];
       if (step.status === 'drop') {
         deviceStatus[step.deviceId] = 'drop';
-        bubbles[step.deviceId] = step.humanSummary;
+        // 盲排考场：隐藏保姆级大白话丢包气泡，留给学生自己定位
+        if (!examRef.current) bubbles[step.deviceId] = step.humanSummary;
       } else if (step.status === 'delivered') {
         deviceStatus[step.deviceId] = 'delivered';
       } else if (step.status === 'pass') {
@@ -268,6 +310,18 @@ export default function App() {
       const r = simulatePing(topo, src, dst);
       setResult(r);
       setRightTab('diag');
+
+      // 错题画像：记录发包诊断命中的丢包类型（盲排考场内不记录，避免剧透）
+      if (!r.success && r.failure && !examRef.current) {
+        const kind = r.failure.fixSuggestion?.kind ?? 'check-ip-config';
+        recordMistake({
+          source: 'diagnosis',
+          faultKind: kind,
+          title: `发包诊断丢包：${r.failure.deviceName}（${kind}）`,
+          detail: r.failure.humanSummary,
+          scenarioId: activeScenarioIdRef.current !== 'custom' ? activeScenarioIdRef.current : undefined,
+        });
+      }
 
       // 逐跳播放动画
       r.steps.forEach((_step, idx) => {
@@ -429,6 +483,15 @@ export default function App() {
   const onNodeClick = useCallback((_: unknown, node: FlowNode) => {
     setSelectedDeviceId(node.id);
     setRightTab('config');
+    // 盲排考场：点开与故障无关的设备会计入错题画像
+    const current = examRef.current;
+    if (current && !current.faults.some((fault) => fault.deviceId === node.id)) {
+      const device = topologyRef.current.devices.find((item) => item.id === node.id);
+      recordIrrelevantClick({
+        deviceName: device?.name ?? node.id,
+        dimension: dimensionOfFaultKind(current.faults[0]?.kind ?? ''),
+      });
+    }
   }, []);
 
   const selectedDevice = useMemo(
@@ -468,6 +531,174 @@ export default function App() {
     setRightTab('config');
   }, []);
 
+  // ============================================================
+  // 盲排故障注入考场
+  // ============================================================
+
+  // 考试计时器：过关后停表
+  useEffect(() => {
+    if (!examOn || examGrade?.passed) return undefined;
+    const timer = window.setInterval(() => setExamElapsed((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [examOn, examGrade?.passed]);
+
+  const resetDiagnosisView = useCallback(() => {
+    setResult(null);
+    setAnim(IDLE_ANIMATION);
+    setPlayingIndex(-1);
+    setConclusionRevealed(false);
+  }, []);
+
+  const startExam = useCallback(
+    (count: 1 | 2) => {
+      clearDiagTimers();
+      examSeedRef.current += 1;
+
+      let base = topologyRef.current;
+      let next = injectRandomFaults(base, count, examSeedRef.current);
+      let notice: string | null = null;
+
+      // 当前拓扑本身就不通（没有任何健康通路可出题）时，退回到健康基线场景
+      if (next.faults.length === 0) {
+        const fallback = SCENARIO_PRESETS.find((p) => p.id === 'teach-same-cross') ?? DEFAULT_PRESET;
+        base = fallback.topology;
+        next = injectRandomFaults(base, count, examSeedRef.current);
+        notice = `当前拓扑没有可用于出题的健康通路，已切到健康基线「${fallback.name}」出题。`;
+      }
+
+      if (next.faults.length === 0) {
+        setExamNotice('这张拓扑里找不到可注入的隐蔽故障点，请换一个场景再试。');
+        return;
+      }
+
+      if (!examBaseRef.current) {
+        examBaseRef.current = {
+          topology: topologyRef.current,
+          scenarioId: activeScenarioIdRef.current,
+          srcDeviceId,
+          dstIp,
+        };
+      }
+
+      setExam(next);
+      setExamOn(true);
+      setExamHintsUsed(0);
+      setExamRevealed([]);
+      setExamElapsed(0);
+      setExamGrade(null);
+      setExamNotice(notice);
+      setTopology(next.faultedTopology);
+      setSelectedDeviceId(null);
+      setSrcDeviceId(next.srcDeviceId);
+      setDstIp(next.dstIp);
+      resetDiagnosisView();
+    },
+    [clearDiagTimers, dstIp, resetDiagnosisView, srcDeviceId],
+  );
+
+  const exitExam = useCallback(() => {
+    clearDiagTimers();
+    const base = examBaseRef.current;
+    examBaseRef.current = null;
+    setExam(null);
+    setExamOn(false);
+    setExamHintsUsed(0);
+    setExamRevealed([]);
+    setExamElapsed(0);
+    setExamGrade(null);
+    setExamNotice(null);
+    if (base) {
+      setTopology(base.topology);
+      setActiveScenarioId(base.scenarioId);
+      setSrcDeviceId(base.srcDeviceId);
+      setDstIp(base.dstIp);
+    }
+    resetDiagnosisView();
+  }, [clearDiagTimers, resetDiagnosisView]);
+
+  // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」
+  const handleRevealHint = useCallback(() => {
+    const current = examRef.current;
+    if (!current) return;
+    const hint = revealNextHint(current, examHintsUsed);
+    if (!hint) return;
+    setExamHintsUsed((used) => used + 1);
+    setExamRevealed((prev) => [...prev, hint]);
+    recordMistake({
+      source: 'exam-hint',
+      faultKind: current.faults[hint.faultIndex]?.kind,
+      title: `盲排考场：查看第 ${hint.level} 级提示`,
+      detail: hint.text,
+    });
+  }, [examHintsUsed]);
+
+  // 提交验通：simulatePing 双向全绿即过关
+  const handleSubmitExam = useCallback(() => {
+    const current = examRef.current;
+    const grade = gradeExam(topologyRef.current, srcDeviceId, dstIp, { hintCount: examHintsUsed });
+    setExamGrade(grade);
+    if (grade.passed) {
+      const dimensions = new Set<SkillDimension>(
+        (current?.faults ?? []).map((fault) => dimensionOfFaultKind(fault.kind)),
+      );
+      dimensions.forEach((dimension) => recordSuccess(dimension));
+      return;
+    }
+    recordMistake({
+      source: 'exam-fail',
+      faultKind: current?.faults[0]?.kind,
+      title: '盲排考场：提交验通未通过',
+      detail: grade.summary,
+    });
+  }, [dstIp, examHintsUsed, srcDeviceId]);
+
+  // 排障工具箱：一键打开选中设备的 CLI 终端并执行诊断命令
+  const runToolboxCommand = useCallback(
+    (huawei: string, cisco: string) => {
+      const targetId = selectedDeviceId ?? srcDeviceId;
+      if (!targetId) return;
+      setSelectedDeviceId(targetId);
+      setRightTab('config');
+      if (isMobile) setMobilePanel('right');
+      setPendingCli({ id: Date.now(), huawei, cisco });
+    },
+    [isMobile, selectedDeviceId, srcDeviceId],
+  );
+
+  // AI 幻觉猎手作答：答对记成功，答错自动记入错题本
+  const handleHunterAnswer = useCallback((payload: HunterAnswerPayload) => {
+    if (payload.correct) {
+      recordSuccess(payload.dimension);
+      return;
+    }
+    recordMistake({
+      source: 'hunter',
+      dimension: payload.dimension,
+      title: `AI 幻觉猎手：${payload.challengeTitle}（答错）`,
+      detail: `你选了设备 ${payload.guessedDeviceId} / 幻觉类型 ${payload.guessedFaultKind}。`,
+      challengeId: payload.challengeId,
+    });
+  }, []);
+
+  // 错题本「重做此题」：切回对应场景或幻觉猎手挑战题
+  const handleRetryMistake = useCallback(
+    (mistake: MistakeRecord) => {
+      setShowProfile(false);
+      if (mistake.challengeId) {
+        setAiLabTab('hunter');
+        setAiLabChallengeId(mistake.challengeId);
+        setAiLabAutoRun(false);
+        setShowAiLab(true);
+        return;
+      }
+      const preset = SCENARIO_PRESETS.find((p) => p.id === mistake.scenarioId);
+      if (!preset) return;
+      if (examOn) exitExam();
+      applyScenario(preset);
+    },
+    [examOn, exitExam],
+  );
+
   const activePreset = SCENARIO_PRESETS.find((p) => p.id === activeScenarioId);
 
   // ============================================================
@@ -481,37 +712,50 @@ export default function App() {
     setAiLabAutoRun(false);
   }, [clearTourTimers, clearDiagTimers]);
 
+  // 串演收尾：只清定时器，保留最后停留的弹窗交给用户继续体验
+  const finishTour = useCallback(() => {
+    clearTourTimers();
+    setTourActive(false);
+    setTourIdx(-1);
+    setAiLabAutoRun(false);
+  }, [clearTourTimers]);
+
   const startTour = useCallback(() => {
-    // Step 0：先回到默认故障场景，保证有「R1 爆红」效果
+    // 开演前先清场：退出盲排考场、关掉所有弹窗，回到默认故障场景
+    if (examOn) exitExam();
+    setShowCli(false);
+    setShowAiLab(false);
+    setShowProfile(false);
+    setPendingCli(null);
     const preset = DEFAULT_PRESET;
     applyScenario(preset);
     setTourActive(true);
     setTourIdx(0);
 
-    // 等场景切换完成后再触发诊断
-    const t1 = window.setTimeout(() => {
+    const later = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(fn, ms);
+      tourTimersRef.current.push(id);
+    };
+
+    // Step ①：宿舍 ACL 场景发包诊断，R1 爆红
+    later(() => {
       runDiagnosis(preset.topology, preset.srcDeviceId, preset.dstIp);
     }, 350);
-    tourTimersRef.current.push(t1);
 
-    // Step 1：等发包动画结束 → 自动一键修复并重测
-    const t2 = window.setTimeout(() => {
+    // Step ②：自动一键修复并重测，拿到通关徽章
+    later(() => {
       setTourIdx(1);
-      // 手动模拟「一键修复」
       const r = simulatePing(preset.topology, preset.srcDeviceId, preset.dstIp);
-      if (r.failure?.fixSuggestion) {
-        const next = applyFix(preset.topology, r.failure.fixSuggestion);
-        setTopology(next);
-        const innerT = window.setTimeout(() => {
-          runDiagnosis(next, preset.srcDeviceId, preset.dstIp);
-        }, 200);
-        tourTimersRef.current.push(innerT);
-      }
+      if (!r.failure?.fixSuggestion) return;
+      const next = applyFix(preset.topology, r.failure.fixSuggestion);
+      setTopology(next);
+      later(() => {
+        runDiagnosis(next, preset.srcDeviceId, preset.dstIp);
+      }, 200);
     }, 6000);
-    tourTimersRef.current.push(t2);
 
-    // Step 2：切到 OSPF 三角拓扑 → 剪断 R1 ↔ R3 → 选中 R1 看实时路由表重收敛 → 发包绕行 R2
-    const t3 = window.setTimeout(() => {
+    // Step ③：OSPF 三角拓扑剪断 R1 ↔ R3 → 实时 RIB 重收敛 → 发包绕行 R2
+    later(() => {
       setTourIdx(2);
       const ospf = SCENARIO_PRESETS.find((p) => p.id === 'teach-ospf') ?? DEFAULT_PRESET;
       applyScenario(ospf);
@@ -520,43 +764,68 @@ export default function App() {
         links: ospf.topology.links.map((link) => (isR1R3Link(link) ? { ...link, disabled: true } : link)),
       };
       // 先让画布切到 OSPF 拓扑，再剪断主链路并选中 R1 展示 RIB
-      const cutT = window.setTimeout(() => {
+      later(() => {
         setTopology(cutTopo);
         setSelectedDeviceId('r1');
         setRightTab('config');
+        if (isMobile) setMobilePanel('right');
       }, 500);
-      tourTimersRef.current.push(cutT);
-
-      const diagT = window.setTimeout(() => {
+      later(() => {
         runDiagnosis(cutTopo, ospf.srcDeviceId, ospf.dstIp);
       }, 2500);
-      tourTimersRef.current.push(diagT);
-    }, 12000);
-    tourTimersRef.current.push(t3);
+    }, 13000);
 
-    // Step 3：打开导出弹窗（自动轮播 华为 / 思科 / A4 报告 / URL 分享）
-    const t4 = window.setTimeout(() => {
+    // Step ④：配置 Code Review → 点问题卡片跳到对应设备 → CLI 终端查表
+    later(() => {
       setTourIdx(3);
-      setShowCli(true);
-    }, 21000);
-    tourTimersRef.current.push(t4);
+      setRightTab('review');
+      if (isMobile) setMobilePanel('right');
+      later(() => {
+        const topo = topologyRef.current;
+        const issues = reviewTopologyConfig(topo).issues;
+        const target =
+          issues.find((issue) => topo.devices.some((d) => d.id === issue.deviceId && d.type === 'router')) ??
+          issues[0];
+        setSelectedDeviceId(
+          target?.deviceId ??
+            topo.devices.find((d) => d.type === 'router')?.id ??
+            topo.devices[0]?.id ??
+            null,
+        );
+        setRightTab('config');
+      }, 2600);
+      later(() => {
+        setPendingCli({ id: Date.now(), huawei: 'display ip routing-table', cisco: 'show ip route' });
+      }, 5200);
+    }, 23000);
 
-    // Step 4：关闭导出弹窗 → 打开 AI 建网弹窗（自动跑流水线）
-    const t5 = window.setTimeout(() => {
-      setShowCli(false);
+    // Step ⑤：AI 建网验真 3 步流水线 → 切到 AI 幻觉猎手挑战题
+    later(() => {
       setTourIdx(4);
       setAiLabAutoRun(true);
+      setAiLabTab('verify');
+      setAiLabChallengeId(undefined);
       setShowAiLab(true);
-    }, 30000);
-    tourTimersRef.current.push(t5);
-  }, [runDiagnosis, applyScenario]);
+    }, 34000);
+    later(() => {
+      setAiLabTab('hunter');
+    }, 41000);
 
-  // AI 建网弹窗外关时自动结束 tour
-  useEffect(() => {
-    if (!showAiLab && tourActive && tourIdx >= TOUR_STEPS.length - 1) {
-      stopTour();
-    }
-  }, [showAiLab, tourActive, tourIdx, stopTour]);
+    // Step ⑥：错题画像 → 导出 A4 实验报告
+    later(() => {
+      setTourIdx(5);
+      setShowAiLab(false);
+      setAiLabAutoRun(false);
+      setShowProfile(true);
+    }, 48000);
+    later(() => {
+      setShowProfile(false);
+      setShowCli(true);
+    }, 54000);
+    later(() => {
+      finishTour();
+    }, 60000);
+  }, [examOn, exitExam, finishTour, isMobile, runDiagnosis]);
 
   const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
 
@@ -569,11 +838,15 @@ export default function App() {
             <Network size={14} />
           </div>
           <span className="text-sm font-semibold whitespace-nowrap">NetLab AI · 拓扑诊所</span>
+          <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
+            v3.0
+          </span>
         </div>
 
         {/* 场景分组下拉 */}
         <select
           value={activeScenarioId}
+          aria-label="选择实验场景"
           onChange={(e) => {
             const preset = SCENARIO_PRESETS.find((p) => p.id === e.target.value);
             if (preset) applyScenario(preset);
@@ -617,10 +890,17 @@ export default function App() {
             </button>
           )}
           <button
-            onClick={() => { setAiLabAutoRun(false); setShowAiLab(true); }}
+            onClick={() => { setAiLabAutoRun(false); setAiLabTab('verify'); setAiLabChallengeId(undefined); setShowAiLab(true); }}
             className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
           >
             <Sparkles size={12} /> AI 建网验真
+          </button>
+          {/* 顶栏唯一新增的紧凑按钮 */}
+          <button
+            onClick={() => setShowProfile(true)}
+            className="flex items-center gap-1 whitespace-nowrap rounded border border-line bg-white px-2 py-1.5 text-xs text-ink-muted hover:border-brand hover:text-brand"
+          >
+            📊 错题画像
           </button>
           <button
             onClick={() => runDiagnosis(topology, srcDeviceId, dstIp)}
@@ -660,10 +940,10 @@ export default function App() {
       {/* 30 秒体验进度条 */}
       {tourActive && tourIdx >= 0 && (
         <div className="border-b border-warn bg-warn-soft px-4 py-1.5">
-          <div className="mb-1 flex items-center gap-2 text-[11px]">
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
             <span className="font-semibold text-ink">▶ {TOUR_STEPS[tourIdx].label}</span>
-            <span className="text-ink-muted">· {TOUR_STEPS[tourIdx].hint}</span>
-            <span className="ml-auto font-mono text-[10px] text-ink-faint">{progressPct}%</span>
+            <span className="min-w-0 break-words text-ink-muted">· {TOUR_STEPS[tourIdx].hint}</span>
+            <span className="ml-auto shrink-0 font-mono text-[10px] tabular-nums text-ink-faint">{progressPct}%</span>
           </div>
           <div className="h-1 overflow-hidden rounded bg-line">
             <div className="h-full bg-warn transition-all" style={{ width: `${progressPct}%` }} />
@@ -732,6 +1012,137 @@ export default function App() {
             </label>
           </div>
 
+          {/* 盲排故障注入考场 */}
+          <div className="rounded-lg border border-line bg-canvas p-2.5">
+            <div className="mb-1 flex items-center gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">🎲 盲排考场</span>
+              <label className="ml-auto flex items-center gap-1 text-[10px] text-ink-muted">
+                <input
+                  type="checkbox"
+                  checked={examOn}
+                  onChange={(e) => (e.target.checked ? startExam(examCount) : exitExam())}
+                />
+                开启
+              </label>
+            </div>
+
+            {!examOn ? (
+              <>
+                <label className="mb-1.5 block">
+                  <span className="mb-0.5 block text-[10px] text-ink-faint">难度</span>
+                  <select
+                    value={examCount}
+                    onChange={(e) => setExamCount(Number(e.target.value) === 2 ? 2 : 1)}
+                    className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+                  >
+                    <option value={1}>1 处故障</option>
+                    <option value={2}>2 处复合故障</option>
+                  </select>
+                </label>
+                <button
+                  onClick={() => startExam(examCount)}
+                  className="w-full rounded bg-brand px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover"
+                >
+                  出题并开考
+                </button>
+                {examNotice && (
+                  <p className="mt-1.5 text-[10px] leading-snug text-danger-deep">{examNotice}</p>
+                )}
+              </>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-mono tabular-nums text-ink">
+                    ⏱ {String(Math.floor(examElapsed / 60)).padStart(2, '0')}:
+                    {String(examElapsed % 60).padStart(2, '0')}
+                  </span>
+                  <span className="font-mono text-[10px] tabular-nums text-ink-muted">
+                    提示 {examHintsUsed} / {exam?.hints.length ?? 0}
+                  </span>
+                </div>
+
+                <button
+                  onClick={handleRevealHint}
+                  disabled={!exam || examHintsUsed >= exam.hints.length}
+                  className="flex w-full items-center justify-center gap-1 rounded border border-warn bg-warn-soft px-2 py-1 text-[11px] font-semibold text-ink hover:bg-warn hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Lightbulb size={11} /> 阶梯提示（每次 -10 分）
+                </button>
+
+                <div>
+                  <div className="mb-1 flex items-center gap-1 text-[10px] text-ink-faint">
+                    <Wrench size={10} /> 排障工具箱（选中设备 CLI）
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {toolboxCommands(dstIp).map((command) => (
+                      <button
+                        key={command.label}
+                        onClick={() => runToolboxCommand(command.huawei, command.cisco)}
+                        className="rounded border border-line bg-white px-1.5 py-0.5 text-[10px] text-ink-muted hover:border-brand hover:text-brand"
+                      >
+                        {command.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleSubmitExam}
+                  className="flex w-full items-center justify-center gap-1 rounded bg-ok px-2 py-1.5 text-[11px] font-semibold text-white hover:opacity-90"
+                >
+                  <CheckCircle2 size={12} /> 提交验通
+                </button>
+
+                {examGrade && (
+                  <div
+                    className={`rounded border p-1.5 text-[11px] leading-snug ${
+                      examGrade.passed
+                        ? 'border-ok bg-ok-soft text-ok-deep'
+                        : 'border-danger bg-danger-soft text-danger-deep'
+                    }`}
+                  >
+                    {examGrade.summary}
+                  </div>
+                )}
+
+                {examGrade?.passed && exam && (
+                  <div className="rounded border border-line bg-white p-1.5 text-[10px] leading-snug text-ink">
+                    <div className="font-semibold text-ink-muted">答案揭晓</div>
+                    {exam.faults.map((fault, index) => (
+                      <div key={`${fault.kind}-${index}`} className="mt-0.5 break-words">
+                        · {fault.title}；{fault.fixHint}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {examRevealed.length > 0 && (
+                  <ol className="space-y-1">
+                    {examRevealed.map((hint, index) => (
+                      <li
+                        key={`${hint.level}-${hint.faultIndex}-${index}`}
+                        className="break-words rounded border border-warn bg-warn-soft p-1.5 text-[10px] leading-snug text-ink"
+                      >
+                        <span className="font-mono text-ink-faint">L{hint.level}</span> {hint.text}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {examNotice && (
+                  <p className="text-[10px] leading-snug text-ink-faint">{examNotice}</p>
+                )}
+
+                <button
+                  onClick={exitExam}
+                  className="w-full rounded border border-line bg-white px-2 py-1 text-[11px] text-ink-muted hover:border-danger hover:text-danger"
+                >
+                  退出考场
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="rounded-lg border border-line bg-canvas p-2.5">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">当前任务</div>
             {activePreset ? (
@@ -762,6 +1173,7 @@ export default function App() {
             onInit={(inst) => { rfInstanceRef.current = inst; }}
             fitView
             fitViewOptions={{ padding: 0.18 }}
+            minZoom={0.15}
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#CBD5E1" />
@@ -803,7 +1215,14 @@ export default function App() {
           </div>
           <div className="flex-1 overflow-hidden">
             {rightTab === 'diag' ? (
-              <DiagnosticPanel result={result} playingIndex={playingIndex} conclusionRevealed={conclusionRevealed} onApplyFix={handleApplyFix} applying={applying} />
+              <DiagnosticPanel
+                result={result}
+                playingIndex={playingIndex}
+                conclusionRevealed={conclusionRevealed}
+                onApplyFix={handleApplyFix}
+                applying={applying}
+                examMode={examOn}
+              />
             ) : rightTab === 'review' ? (
               <ReviewPanel report={reviewReport} onSelectIssue={handleSelectIssue} />
             ) : (
@@ -812,6 +1231,7 @@ export default function App() {
                 topology={topology}
                 onChange={updateSelectedDevice}
                 onUpdateTopology={handleUpdateTopology}
+                pendingCli={pendingCli}
               />
             )}
           </div>
@@ -827,7 +1247,7 @@ export default function App() {
           srcDeviceId={srcDeviceId}
           dstIp={dstIp}
           onImportTopology={handleImportTopology}
-          autoCycleTabs={tourActive && tourIdx === 3}
+          initialTab={tourActive && tourIdx === 5 ? 'report' : undefined}
           onClose={() => setShowCli(false)}
         />
       )}
@@ -836,6 +1256,15 @@ export default function App() {
           onClose={() => { setShowAiLab(false); setAiLabAutoRun(false); }}
           onLoadTopology={handleLoadTopology}
           autoRunOnOpen={aiLabAutoRun}
+          initialTab={aiLabTab}
+          initialChallengeId={aiLabChallengeId}
+          onHunterAnswer={handleHunterAnswer}
+        />
+      )}
+      {showProfile && (
+        <LearningProfileModal
+          onClose={() => setShowProfile(false)}
+          onRetry={handleRetryMistake}
         />
       )}
     </div>
@@ -843,6 +1272,17 @@ export default function App() {
 }
 
 // ---- helpers ----
+/** 排障工具箱：一键在选中设备的 CLI 终端里执行的诊断命令（华为 / 思科双语法） */
+function toolboxCommands(dstIp: string): Array<{ label: string; huawei: string; cisco: string }> {
+  return [
+    { label: 'ping', huawei: `ping ${dstIp}`, cisco: `ping ${dstIp}` },
+    { label: 'tracert', huawei: `tracert ${dstIp}`, cisco: `traceroute ${dstIp}` },
+    { label: '路由表', huawei: 'display ip routing-table', cisco: 'show ip route' },
+    { label: '接口状态', huawei: 'display ip interface brief', cisco: 'show ip interface brief' },
+    { label: 'ACL', huawei: 'display acl all', cisco: 'show access-lists' },
+  ];
+}
+
 /** 场景 ④ OSPF 三角拓扑里的 R1 ↔ R3 主链路（导览 Step 3 自动剪断它） */
 function isR1R3Link(link: Link): boolean {
   return (

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import type { AclRule, Device, DeviceInterface, StaticRoute, Topology } from '../engine/types';
 import { inspectRoutingTable, isPrivateIpv4 } from '../engine/simulator';
@@ -11,6 +11,8 @@ interface Props {
   onChange: (next: Device) => void;
   /** CLI 默写终端写配置命令产生的新拓扑：同步画布并清除过期诊断高亮 */
   onUpdateTopology?: (next: Topology) => void;
+  /** 排障工具箱：自动切到 CLI 终端并执行一条命令 */
+  pendingCli?: { id: number; huawei: string; cisco: string } | null;
 }
 
 const ROUTE_BADGE: Record<'C' | 'S' | 'O', string> = {
@@ -32,9 +34,14 @@ function Field({ label, value, onChange, mono = true }: { label: string; value: 
   );
 }
 
-export default function ConfigPanel({ device, topology, onChange, onUpdateTopology }: Props) {
+export default function ConfigPanel({ device, topology, onChange, onUpdateTopology, pendingCli }: Props) {
   // 可视化表单 / CLI 默写终端 分段切换
   const [mode, setMode] = useState<'form' | 'cli'>('form');
+
+  // 排障工具箱发来命令时自动切到 CLI 终端
+  useEffect(() => {
+    if (pendingCli) setMode('cli');
+  }, [pendingCli?.id]);
 
   // 实时路由表：随画布断线 / 恢复、OSPF 开关与静态路由修改自动重算
   const routeRows = useMemo(
@@ -142,7 +149,13 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
 
       {mode === 'cli' && topology && onUpdateTopology ? (
         <div className="min-h-0 flex-1">
-          <CliTerminal key={device.id} device={device} topology={topology} onUpdateTopology={onUpdateTopology} />
+          <CliTerminal
+            key={device.id}
+            device={device}
+            topology={topology}
+            onUpdateTopology={onUpdateTopology}
+            pendingCommand={pendingCli}
+          />
         </div>
       ) : (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-xs">
@@ -220,7 +233,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                     <option value="trunk">trunk</option>
                   </select>
                 )}
-                <button onClick={() => removeInterface(idx)} className="ml-auto text-ink-faint hover:text-danger">
+                <button onClick={() => removeInterface(idx)} aria-label={`删除接口 ${iface.name}`} className="ml-auto text-ink-faint hover:text-danger">
                   <Trash2 size={10} />
                 </button>
               </div>
@@ -273,7 +286,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                     onChange={(e) => updateRoute(idx, { nextHop: e.target.value })}
                     className="flex-1 rounded border border-line px-1 py-0.5 font-mono text-[10px]"
                   />
-                  <button onClick={() => removeRoute(idx)} className="text-ink-faint hover:text-danger">
+                  <button onClick={() => removeRoute(idx)} aria-label={`删除静态路由 ${route.destination}`} className="text-ink-faint hover:text-danger">
                     <Trash2 size={10} />
                   </button>
                 </div>
@@ -349,6 +362,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 <button
                   onClick={() => moveAcl(idx, -1)}
                   disabled={idx === 0}
+                  aria-label="上移该 ACL 规则"
                   className="text-ink-faint hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ArrowUp size={10} />
@@ -356,6 +370,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                 <button
                   onClick={() => moveAcl(idx, 1)}
                   disabled={idx === (device.acls ?? []).length - 1}
+                  aria-label="下移该 ACL 规则"
                   className="text-ink-faint hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ArrowDown size={10} />
@@ -373,7 +388,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                   <option value="permit">permit</option>
                   <option value="deny">deny</option>
                 </select>
-                <button onClick={() => removeAcl(idx)} className="ml-auto text-ink-faint hover:text-danger"><Trash2 size={10} /></button>
+                <button onClick={() => removeAcl(idx)} aria-label={`删除 ACL 规则 ${rule.id}`} className="ml-auto text-ink-faint hover:text-danger"><Trash2 size={10} /></button>
               </div>
               <div className="mt-1 grid grid-cols-2 items-end gap-1">
                 <Field label="源 CIDR" value={rule.srcCidr} onChange={(v) => updateAcl(idx, { srcCidr: v })} />

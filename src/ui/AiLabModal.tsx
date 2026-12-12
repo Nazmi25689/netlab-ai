@@ -1,12 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   X, Sparkles, ShieldCheck, Wand2, AlertTriangle, CheckCircle2,
-  ChevronDown, ChevronUp, Image as ImageIcon, Upload, Loader2,
+  ChevronDown, ChevronUp, Image as ImageIcon, Upload, Loader2, Target, Play,
 } from 'lucide-react';
 import type { Topology } from '../engine/types';
 import { simulatePing } from '../engine/simulator';
+import type { SkillDimension } from '../engine/learningProfile';
 import { AI_LAB_TEMPLATES, type AiLabTemplate } from '../scenarios/aiLab';
 import { VISION_SAMPLES, buildVisionMessages, parseModelTopology, repairUntilGreen, type VisionSample } from '../engine/aiVision';
+import {
+  HUNTER_CHALLENGES,
+  HUNTER_FAULT_KINDS,
+  getHunterChallenge,
+  judgeHunterAnswer,
+  type HunterFaultKind,
+  type HunterVerdict,
+} from '../engine/hallucinationHunter';
+
+export interface HunterAnswerPayload {
+  challengeId: string;
+  challengeTitle: string;
+  correct: boolean;
+  guessedDeviceId: string;
+  guessedFaultKind: string;
+  /** 关联的能力维度（用于错题画像） */
+  dimension: SkillDimension;
+}
 
 interface Props {
   onClose: () => void;
@@ -14,6 +33,12 @@ interface Props {
   onLoadTopology: (topo: Topology, srcDeviceId: string, dstIp: string) => void;
   /** 打开时自动跑通一次 3 步防幻觉演示流水线（用于「30 秒体验」导览 Step 4） */
   autoRunOnOpen?: boolean;
+  /** 打开时默认停在哪个 Tab */
+  initialTab?: 'verify' | 'hunter';
+  /** 打开时默认选中的幻觉猎手挑战题 id */
+  initialChallengeId?: string;
+  /** 幻觉猎手作答回调：答对 +10，答错 -5 并自动记入错题本 */
+  onHunterAnswer?: (payload: HunterAnswerPayload) => void;
 }
 
 type Stage = 'idle' | 'generating' | 'verifying' | 'fixed' | 'done';
@@ -22,7 +47,63 @@ const API_KEY_STORAGE = 'netlab-ai.vision-api-key';
 const API_BASE_STORAGE = 'netlab-ai.vision-api-base';
 const DEFAULT_API_BASE = 'https://api.openai.com/v1/chat/completions';
 
-export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: Props) {
+export default function AiLabModal({
+  onClose,
+  onLoadTopology,
+  autoRunOnOpen,
+  initialTab = 'verify',
+  initialChallengeId,
+  onHunterAnswer,
+}: Props) {
+  // ---------- 双 Tab：识图/文本验真 | AI 幻觉猎手 ----------
+  const [tab, setTab] = useState<'verify' | 'hunter'>(initialTab);
+
+  // ---------- AI 幻觉猎手 ----------
+  const [challengeId, setChallengeId] = useState<string>(
+    () => initialChallengeId ?? HUNTER_CHALLENGES[0].id,
+  );
+  const [guessedDeviceId, setGuessedDeviceId] = useState<string>('');
+  const [guessedKind, setGuessedKind] = useState<HunterFaultKind>(HUNTER_FAULT_KINDS[0].kind);
+  const [verdict, setVerdict] = useState<HunterVerdict | null>(null);
+  const [hunterScore, setHunterScore] = useState(0);
+
+  const challenge = getHunterChallenge(challengeId) ?? HUNTER_CHALLENGES[0];
+
+  // 外部（如错题本「重做此题」）指定题号 / Tab 时同步过来
+  useEffect(() => {
+    if (initialChallengeId) {
+      setChallengeId(initialChallengeId);
+      setGuessedDeviceId('');
+      setVerdict(null);
+    }
+  }, [initialChallengeId]);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  // 切题时清空上一题的作答状态
+  const handleSelectChallenge = (id: string) => {
+    setChallengeId(id);
+    setGuessedDeviceId('');
+    setVerdict(null);
+  };
+
+  const handleSubmitHunter = () => {
+    if (!guessedDeviceId) return;
+    const result = judgeHunterAnswer(challenge.id, guessedDeviceId, guessedKind);
+    setVerdict(result);
+    setHunterScore((prev) => prev + result.delta);
+    onHunterAnswer?.({
+      challengeId: challenge.id,
+      challengeTitle: challenge.title,
+      correct: result.correct,
+      guessedDeviceId,
+      guessedFaultKind: guessedKind,
+      dimension: challenge.dimension,
+    });
+  };
+
   // ---------- 语言模板流水线 ----------
   const [tplIdx, setTplIdx] = useState(0);
   const [stage, setStage] = useState<Stage>('idle');
@@ -142,6 +223,15 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
     return () => window.removeEventListener('paste', onPaste);
   }, [readFileAsDataUrl]);
 
+  // Esc 键关闭弹窗
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   // ---------- 真视觉大模型调用 ----------
   const handleVisionGenerate = async () => {
     setVisionError('');
@@ -207,7 +297,7 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-3 sm:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -224,7 +314,174 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
           </button>
         </div>
 
+        {/* 顶部双 Tab 切换 */}
+        <div className="flex flex-wrap items-center gap-1 border-b border-line px-4 py-1.5">
+          <button
+            onClick={() => setTab('verify')}
+            className={`rounded px-2.5 py-1 text-[11px] ${
+              tab === 'verify'
+                ? 'bg-brand font-semibold text-white'
+                : 'border border-line bg-white text-ink-muted hover:border-brand hover:text-brand'
+            }`}
+          >
+            识图/文本验真
+          </button>
+          <button
+            onClick={() => setTab('hunter')}
+            className={`rounded px-2.5 py-1 text-[11px] ${
+              tab === 'hunter'
+                ? 'bg-brand font-semibold text-white'
+                : 'border border-line bg-white text-ink-muted hover:border-brand hover:text-brand'
+            }`}
+          >
+            🎯 AI 幻觉猎手
+          </button>
+          {tab === 'hunter' && (
+            <span className="ml-auto self-center font-mono text-[10px] tabular-nums text-ink-faint">
+              本轮得分 {hunterScore >= 0 ? `+${hunterScore}` : hunterScore}
+            </span>
+          )}
+        </div>
+
         <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+          {tab === 'hunter' ? (
+            <>
+              {/* ---------- 幻觉猎手：题库 ---------- */}
+              <section>
+                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+                  挑战题库（AI 生成的带坑配置）
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {HUNTER_CHALLENGES.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => handleSelectChallenge(item.id)}
+                      className={`rounded border px-2 py-1.5 text-left text-[11px] ${
+                        item.id === challenge.id
+                          ? 'border-brand bg-brand-soft text-brand'
+                          : 'border-line bg-white text-ink-muted hover:border-brand'
+                      }`}
+                    >
+                      {item.title}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* ---------- 当前挑战题 ---------- */}
+              <section className="rounded-lg border border-line bg-canvas p-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Target size={13} className="text-brand" />
+                  <span className="text-xs font-semibold text-ink">{challenge.title}</span>
+                  <button
+                    onClick={() =>
+                      onLoadTopology(challenge.topology, challenge.srcDeviceId, challenge.dstIp)
+                    }
+                    className="ml-auto flex items-center gap-1 rounded border border-brand bg-white px-2 py-1 text-[11px] font-semibold text-brand hover:bg-brand hover:text-white"
+                  >
+                    <Play size={11} /> 加载到画布排查
+                  </button>
+                </div>
+                <p className="mt-1.5 leading-snug text-ink">
+                  <span className="text-ink-faint">需求：</span>
+                  {challenge.prompt}
+                </p>
+                <p className="mt-1 font-mono text-[10px] tabular-nums text-ink-muted">
+                  验证路径：{challenge.srcDeviceId} → {challenge.dstIp}
+                </p>
+
+                <div className="mt-2">
+                  <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+                    AI 给出的配置片段（坑就在里面）
+                  </div>
+                  <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words rounded border border-line bg-white p-2 font-mono text-[10px] leading-relaxed text-ink">
+                    {challenge.aiConfig}
+                  </pre>
+                </div>
+              </section>
+
+              {/* ---------- 作答 ---------- */}
+              <section className="rounded-lg border border-line bg-white p-2.5">
+                <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+                  用发包诊断 / 实时路由表 / 配置审查 / CLI 查表定位后作答
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-0.5 block text-[10px] text-ink-faint">哪台设备藏了幻觉</span>
+                    <select
+                      value={guessedDeviceId}
+                      onChange={(e) => setGuessedDeviceId(e.target.value)}
+                      className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="">请选择设备…</option>
+                      {challenge.topology.devices.map((device) => (
+                        <option key={device.id} value={device.id}>
+                          {device.name}（{device.type}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-0.5 block text-[10px] text-ink-faint">哪种协议幻觉</span>
+                    <select
+                      value={guessedKind}
+                      onChange={(e) => setGuessedKind(e.target.value as HunterFaultKind)}
+                      className="w-full rounded border border-line bg-white px-1.5 py-1 text-[11px] text-ink focus:border-brand focus:outline-none"
+                    >
+                      {HUNTER_FAULT_KINDS.map((item) => (
+                        <option key={item.kind} value={item.kind}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <button
+                  onClick={handleSubmitHunter}
+                  disabled={!guessedDeviceId}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Target size={13} /> 提交作答（答对 +10 / 答错 -5）
+                </button>
+              </section>
+
+              {/* ---------- 判分结果与因果链 ---------- */}
+              {!verdict && (
+                <p className="rounded-md border border-dashed border-line bg-white px-2.5 py-2 text-[11px] leading-snug text-ink-faint">
+                  尚未作答：选好「哪台设备」与「哪种幻觉」后提交，这里会给出判分与完整因果链。
+                </p>
+              )}
+              {verdict && (
+                <section
+                  className={`rounded-lg border p-2.5 ${
+                    verdict.correct ? 'border-ok bg-ok-soft' : 'border-danger bg-danger-soft'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold text-ink">
+                    {verdict.correct ? (
+                      <CheckCircle2 size={13} className="text-ok-deep" />
+                    ) : (
+                      <AlertTriangle size={13} className="text-danger-deep" />
+                    )}
+                    <span className={verdict.correct ? 'text-ok-deep' : 'text-danger-deep'}>
+                      {verdict.correct ? '回答正确 +10 分' : '回答错误 -5 分，已自动记入错题本'}
+                    </span>
+                  </div>
+                  <ol className="mt-1.5 space-y-1 text-[11px] leading-snug text-ink">
+                    {verdict.explanation.map((line, index) => (
+                      <li key={index} className="flex gap-1.5">
+                        <span className="shrink-0 font-mono text-[10px] tabular-nums text-ink-faint">
+                          {index + 1}.
+                        </span>
+                        <span className="min-w-0 break-words">{line}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              )}
+            </>
+          ) : (
+          <>
           {/* ---------- 模板 1：自然语言 ---------- */}
           <section>
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">① 自然语言需求模板（免 Key）</div>
@@ -293,6 +550,7 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
                     ref={fileInputRef}
                     type="file"
                     accept="image/*"
+                    aria-label="选择拓扑图片文件"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -324,6 +582,11 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
           </button>
 
           {/* ---------- 三步流水线展示 ---------- */}
+          {stage === 'idle' && (
+            <p className="rounded-md border border-dashed border-line bg-white px-2.5 py-2 text-[11px] leading-snug text-ink-faint">
+              尚未运行：点上方「生成并验真」或任一识图样例，开始「生成 → 验真 → 纠错」3 步流水线。
+            </p>
+          )}
           {stage !== 'idle' && (
             <div className="space-y-2">
               {activeLabel && (
@@ -456,6 +719,8 @@ export default function AiLabModal({ onClose, onLoadTopology, autoRunOnOpen }: P
               </div>
             )}
           </div>
+          </>
+          )}
         </div>
       </div>
     </div>

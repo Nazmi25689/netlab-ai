@@ -183,8 +183,29 @@
 
 ---
 
-## 8. 当前进度断点与最终交卷待办（截止 2026-12-25）
+## 8. 第五～九阶段 v3.0 迭代与终极抛光踩坑记录（2026-12-12）
 
-项目功能、上线验证、视频后期、4 个 TRAE Session ID 提取回填与文档均已完成，仅剩最后 2 件交卷与存档收尾动作：
-1. **在社区复制正文并上传视频/图片发帖**：打开 `docs/forum-submission-post.md`（4 个 TRAE Session ID 已全部填好），复制正文到 **「学习科研」** 赛道发帖框，删掉顶部注释，将 `docs/NetLab-AI-演示视频成片.mp4` 和 13 张本地截图拖入替换占位行即可提交。
-2. **推送 GitHub 存档与求职展示**：将本地仓库推送至 GitHub（先设为 `Private` 防抄袭，12 月 25 日截稿后再转为 `Public` 并 Pin 到主页作为求职作品集）。
+- **阶段演进（`61 → 73 → 117 → 156` 条单测全绿，9 个测试文件）**：
+  - Stage 5：链路一键断线/恢复 + OSPF 实时重收敛、Wireshark 级逐跳报文头透视、`#topo=v1.z.` 零后端 URL 分享；
+  - Stage 6：实时路由表（RIB）透视、出口 Easy IP/PAT NAT、场景 ⑨ 与思科 CLI 真机对齐；
+  - Stage 7：8 条工程级配置 Code Review 静态审查引擎 + 华为 VRP / 思科 IOS 双厂商交互 CLI 默写终端；
+  - Stage 8–9：盲排故障注入考场、AI 幻觉猎手（5 题）、错题本与 5 维能力雷达图、6 步高光自动导览、全弹窗 `Esc` / 无障碍抛光，并重新部署上线（`dep_6b1ce112bcd32f1fd16a5d4f`，`https://37p0zzmzr5o3967ueen.traesite.cn`）。
+
+- **坑 11：v3.0 终极收口实测发现五维雷达图左标签裁切、移动端 `minZoom` 截断与代理阻塞部署**
+  - **问题现象**：
+    1. 打开「📊 错题画像」后，SVG 五维雷达图（原 `viewBox="0 0 240 224"`）最左侧 `NAT 与网关` 向左超出容器约 29px，导致 `NAT ` 被裁切；
+    2. 390px 移动端 React Flow 默认 `minZoom=0.5` 导致两侧节点超出视口；
+    3. 本机残留未启动的 `HTTP_PROXY=127.0.0.1:7897` 导致部署 CLI 报 `SERVICE_UNAVAILABLE`。
+  - **根因**：SVG `viewBox` 左右未给汉字长标签预留水平安全边距；React Flow 移动端最小缩放下限偏高；环境变量残留死代理。
+  - **解决方法**：在 `src/ui/LearningProfileModal.tsx` 将雷达图 `viewBox` 放宽为 `-32 0 304 224`；在 `src/App.tsx` 为 `ReactFlow` 增加 `minZoom={0.15}`；重新部署时清理无效代理环境变量。
+  - **复测验证**：桌面 `1280×720` 与手机 `390×844` 实测 SVG 全部 10 个 `<text>` 落在画框内（`NAT 与网关` `6.5px → 57.4px`，0 裁切）、移动端 4 节点完整可见、`npm test` `156/156` 全绿、线上重新部署成功（`dep_6b1ce112bcd32f1fd16a5d4f`）。
+  - **心得**：SVG 图表不能只看图形半径是否居中，必须用真实 DOM `getBoundingClientRect()` 量取每个中文标签的边界，避免高分功能在弹窗里出现“半个字被切掉”的观感硬伤。
+
+---
+
+## 9. 截稿（2026-12-25）前终极交卷清单
+
+1. **过程留痕补齐**：提取 Stage 5–9 的 TRAE Session ID 与过程截图归档至 `docs/trae-process/`；
+2. **文档与参赛帖升级**：同步升级 `README.md` 与 `docs/forum-submission-post.md` 到 v3.0（156 单测、v1→v3 进化对比表、5 大创新拆解与全部 Session ID），更新至 TRAE 社区参赛帖；
+3. **新版演示视频（可选）**：如需展示盲排/CLI/Code Review/雷达图，可录制新版操作视频并配音加字幕；
+4. **GitHub 开源求职**：12 月 25 日截稿后将 `Nazmi25689/netlab-ai` 从 `Private` 转为 `Public` 并 Pin 到主页。

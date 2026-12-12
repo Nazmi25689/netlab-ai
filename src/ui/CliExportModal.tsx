@@ -17,14 +17,12 @@ interface Props {
   dstIp?: string;
   /** 导入拓扑 JSON 后回调给主画布 */
   onImportTopology?: (payload: SharePayload) => void;
-  /** 「30 秒体验」导览用：自动依次轮播 华为 / 思科 / A4 报告 / URL 分享 四个 Tab */
-  autoCycleTabs?: boolean;
+  /** 打开时默认停在哪个 Tab（「30 秒体验」导览 Step ⑥ 直接停在 A4 报告） */
+  initialTab?: Tab;
   onClose: () => void;
 }
 
 type Tab = 'huawei' | 'cisco' | 'report' | 'share';
-
-const TAB_ORDER: Tab[] = ['huawei', 'cisco', 'report', 'share'];
 
 export default function CliExportModal({
   topology,
@@ -34,27 +32,24 @@ export default function CliExportModal({
   srcDeviceId,
   dstIp,
   onImportTopology,
-  autoCycleTabs,
+  initialTab,
   onClose,
 }: Props) {
-  const [tab, setTab] = useState<Tab>('huawei');
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'huawei');
   const [copied, setCopied] = useState(false);
   const [shareLink, setShareLink] = useState('');
   const [shareCopied, setShareCopied] = useState(false);
   const [shareMessage, setShareMessage] = useState<{ kind: 'ok' | 'bad'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 导览模式：每 2.2 秒切到下一个 Tab，停在最后一个
+  // Esc 键关闭弹窗
   useEffect(() => {
-    if (!autoCycleTabs) return;
-    const timer = window.setInterval(() => {
-      setTab((prev) => {
-        const idx = TAB_ORDER.indexOf(prev);
-        return idx >= 0 && idx < TAB_ORDER.length - 1 ? TAB_ORDER[idx + 1] : prev;
-      });
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [autoCycleTabs]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const huaweiCode = useMemo(() => exportCli(topology, 'huawei'), [topology]);
   const ciscoCode = useMemo(() => exportCli(topology, 'cisco'), [topology]);
@@ -174,7 +169,7 @@ export default function CliExportModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 p-3 sm:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
@@ -184,11 +179,12 @@ export default function CliExportModal({
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
           <span className="text-sm font-semibold text-ink">导出</span>
-          <div className="ml-1 flex overflow-hidden rounded border border-line">
+          <div className="ml-1 flex flex-wrap rounded border border-line">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 onClick={() => setTab(t.key)}
+                aria-pressed={tab === t.key}
                 className={`px-3 py-1 text-xs ${tab === t.key ? 'bg-brand text-white' : 'bg-white text-ink-muted'}`}
               >
                 {t.label}
@@ -225,9 +221,15 @@ export default function CliExportModal({
         )}
 
         {isCliTab ? (
-          <pre className="flex-1 overflow-auto bg-canvas p-4 font-mono text-[11px] leading-relaxed text-ink">
-            {cliCode}
-          </pre>
+          cliCode.trim() ? (
+            <pre className="flex-1 overflow-auto bg-canvas p-4 font-mono text-[11px] leading-relaxed text-ink">
+              {cliCode}
+            </pre>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-xs text-ink-faint">
+              当前拓扑没有可导出的设备配置：先在画布上添加设备或切换一个场景。
+            </div>
+          )
         ) : tab === 'report' ? (
           <div className="flex-1 space-y-2 overflow-auto p-4 text-xs">
             <p className="text-ink-muted">
@@ -241,6 +243,11 @@ export default function CliExportModal({
                 <li>最近一次 Ping：{result ? (result.success ? '✅ 通' : `❌ ${result.failure?.deviceName ?? ''} 丢包`) : '尚未发起'}</li>
               </ul>
             </div>
+            {!result && (
+              <p className="rounded-md border border-dashed border-line bg-white px-2 py-1.5 text-[11px] leading-snug text-ink-faint">
+                还没有诊断结果：先点顶部「▶ 发包诊断」再导出，报告里的逐跳证据才完整。
+              </p>
+            )}
             <p className="text-[10px] text-ink-faint">
               点击「预览 / 打印 PDF」会弹出独立白底 A4 页面，可直接 Ctrl+P 另存为 PDF。
             </p>
@@ -285,7 +292,7 @@ export default function CliExportModal({
               />
             </div>
 
-            {shareLink && (
+            {shareLink ? (
               <div className="rounded-md border border-line bg-canvas p-2">
                 <div className="mb-1 flex items-center gap-2 text-[10px] text-ink-faint">
                   <span>分享链接</span>
@@ -295,6 +302,10 @@ export default function CliExportModal({
                   {shareLink}
                 </div>
               </div>
+            ) : (
+              <p className="rounded-md border border-dashed border-line bg-white px-2 py-1.5 text-[11px] leading-snug text-ink-faint">
+                还没有生成分享链接：点上方「复制分享链接」即可生成。
+              </p>
             )}
 
             {shareMessage && (

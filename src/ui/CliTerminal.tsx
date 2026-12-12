@@ -15,6 +15,8 @@ interface Props {
   topology: Topology;
   /** CLI 写配置命令产生的新拓扑：同步画布并清除过期诊断高亮 */
   onUpdateTopology: (next: Topology) => void;
+  /** 外部（排障工具箱）请求执行的一条命令：id 变化时执行一次 */
+  pendingCommand?: { id: number; huawei: string; cisco: string } | null;
 }
 
 const READONLY_CHIPS: Array<{ label: string; huawei: string; cisco: string }> = [
@@ -41,7 +43,7 @@ function lineTone(line: string): string {
   return 'text-[#E2E8F0]';
 }
 
-export default function CliTerminal({ device, topology, onUpdateTopology }: Props) {
+export default function CliTerminal({ device, topology, onUpdateTopology, pendingCommand }: Props) {
   const isHost = device.type === 'pc' || device.type === 'server';
   const [vendor, setVendor] = useState<CliVendor>('huawei');
   const [session, setSession] = useState<CliSessionState>(() => createCliSession('huawei', device.name));
@@ -92,6 +94,15 @@ export default function CliTerminal({ device, topology, onUpdateTopology }: Prop
       vendor === 'cisco' && (session.view === 'config' || session.view === 'interface' || session.view === 'ospf');
     runCommand(needsDo ? `do ${command}` : command);
   };
+
+  // 排障工具箱：外部请求的命令按当前厂商 / 视图执行一次
+  const handledCommandRef = useRef<number>(0);
+  useEffect(() => {
+    if (!pendingCommand || pendingCommand.id === handledCommandRef.current) return;
+    handledCommandRef.current = pendingCommand.id;
+    runChip(vendor === 'cisco' ? pendingCommand.cisco : pendingCommand.huawei);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCommand?.id]);
 
   const handleInputChange = (value: string) => {
     // 结尾输入 ? 时立即弹出当前上下文帮助（真机行为）

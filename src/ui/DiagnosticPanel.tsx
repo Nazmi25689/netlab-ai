@@ -9,6 +9,8 @@ interface Props {
   conclusionRevealed: boolean;
   onApplyFix: (step: TraceStep) => void;
   applying: boolean;
+  /** 盲排考场：隐藏「一键修复」按钮，由学生自行定位并修复 */
+  examMode?: boolean;
 }
 
 const VLAN_ACTION_LABEL: Record<VlanAction, string> = {
@@ -120,6 +122,8 @@ function StepRow({ step, active }: { step: TraceStep; active: boolean }) {
         <span className="font-mono text-[10px] text-ink-faint">{step.layer}</span>
         <button
           onClick={() => setOpen(!open)}
+          aria-label={open ? '收起该跳详情' : '展开该跳详情'}
+          aria-expanded={open}
           className="ml-auto text-ink-muted hover:text-ink"
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -140,7 +144,7 @@ function StepRow({ step, active }: { step: TraceStep; active: boolean }) {
   );
 }
 
-export default function DiagnosticPanel({ result, playingIndex, conclusionRevealed, onApplyFix, applying }: Props) {
+export default function DiagnosticPanel({ result, playingIndex, conclusionRevealed, onApplyFix, applying, examMode = false }: Props) {
   if (!result) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center text-xs text-ink-faint">
@@ -175,7 +179,12 @@ export default function DiagnosticPanel({ result, playingIndex, conclusionReveal
             </span>
           </div>
           <p className="mt-1.5 text-[11px] leading-snug text-ink">{result.summary}</p>
-          {failure?.fixSuggestion && !result.success && (
+          {examMode && !result.success && (
+            <p className="mt-2 rounded border border-dashed border-line bg-white px-2 py-1.5 text-[11px] leading-snug text-ink-muted">
+              盲排模式：已隐藏「一键修复」。请自行定位故障、修好后再点左侧「提交验通」。
+            </p>
+          )}
+          {failure?.fixSuggestion && !result.success && !examMode && (
             <button
               onClick={() => onApplyFix(failure)}
               disabled={applying}
