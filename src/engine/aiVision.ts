@@ -10,6 +10,9 @@
 import type { Device, DeviceInterface, Link, Topology } from './types';
 import { simulatePing } from './simulator';
 import { applyFix } from './fixApplier';
+import { isTopology } from './shareCodec';
+import { isIpv4 } from './ip';
+import { campusNat } from '../scenarios/campusNat';
 
 // ============================================================
 // ① 内置保底识图样例
@@ -153,7 +156,15 @@ const ospfSketch: VisionSample = {
   },
 };
 
-export const VISION_SAMPLES: VisionSample[] = [campusHandDrawn, ospfSketch];
+export const VISION_SAMPLES: VisionSample[] = [campusHandDrawn, ospfSketch, {
+  id: 'vision-campus-nat',
+  title: campusNat.name,
+  extracted: campusNat.topology,
+  srcDeviceId: campusNat.srcDeviceId,
+  dstIp: campusNat.dstIp,
+  userPrompt: 'PC0 通过 R3 出口 NAT 访问 Server0',
+  visionNote: '内置简化实验，未识别上传图片。预置主机地址、单区域 OSPF、单条有效上联和已连通的广域网链路。',
+}];
 
 // ============================================================
 // ④ 自动纠错闭环（防幻觉验真的核心：反复 applyFix → 复测直到修通）
@@ -196,6 +207,8 @@ export function repairUntilGreen(
 export interface ParseResult {
   ok: boolean;
   topology?: Topology;
+  srcDeviceId?: string;
+  dstIp?: string;
   error?: string;
 }
 
@@ -236,14 +249,32 @@ function asDeviceArray(value: unknown): Device[] | null {
         outboundAclId: typeof iface.outboundAclId === 'string' ? iface.outboundAclId : undefined,
       });
     }
-    devices.push({
+    // 只保留引擎认识的转发配置，随后按拓扑导入规则校验地址与网段。
+    const forwarding = {
+      staticRoutes: d.staticRoutes ?? undefined,
+      natRequirement: d.natRequirement ?? undefined,
+      natOutbound: d.natOutbound ?? undefined,
+      acls: d.acls ?? undefined,
+    };
+    const candidate = { devices: [{
+      ...forwarding,
       id: d.id,
       name: d.name,
       type: d.type as Device['type'],
       position: { x, y },
       interfaces,
       ospfEnabled: d.ospfEnabled === true,
-    });
+    }], links: [] };
+    if (!isTopology(candidate)) return null;
+    const device: Device = candidate.devices[0];
+    if (device.staticRoutes?.some(r => typeof r.nextHop !== 'string' || !isIpv4(r.nextHop) ||
+        (r.interfaceName !== undefined && typeof r.interfaceName !== 'string') ||
+        (r.metric !== undefined && !Number.isFinite(r.metric)))) return null;
+    if (device.acls?.some(r => typeof r.id !== 'string' || typeof r.aclId !== 'string' ||
+        !['deny','permit'].includes(r.action) || !['any','icmp','tcp','udp'].includes(r.protocol) ||
+        (r.dstPort !== undefined && !Number.isInteger(r.dstPort)))) return null;
+    if (device.natOutbound?.aclId !== undefined && typeof device.natOutbound.aclId !== 'string') return null;
+    devices.push(device);
   }
   return devices;
 }
@@ -302,7 +333,7 @@ export function parseModelTopology(input: string): ParseResult {
   const topoRaw = (obj.topology ?? obj) as Record<string, unknown>;
   const devices = asDeviceArray(topoRaw.devices);
   if (!devices) {
-    return { ok: false, error: '模型返回的 devices 数组格式不合法（缺少 id/name/type）。' };
+    return { ok: false, error: '请检查模型返回的设备类型、接口 IP、点分掩码、静态路由与 NAT/ACL 网段。' };
   }
   if (devices.length === 0) {
     return { ok: false, error: '模型返回的拓扑里没有任何设备。' };
@@ -312,7 +343,17 @@ export function parseModelTopology(input: string): ParseResult {
   if (!links) {
     return { ok: false, error: '模型返回的 links 数组格式不合法。' };
   }
-  return { ok: true, topology: { devices, links } };
+  if (deviceIds.size !== devices.length) return { ok: false, error: '设备 ID 重复，请重新识图。' };
+  const sourceId = obj.srcDeviceId ?? topoRaw.srcDeviceId;
+  const source = devices.find(d => d.id === sourceId) ?? devices.find(d => d.type === 'pc') ?? devices[0];
+  const target = obj.dstIp ?? topoRaw.dstIp;
+  const peers = devices.filter(d => d !== source);
+  const dstIp = typeof target === 'string' && isIpv4(target) && !source.interfaces.some(i => i.ip === target)
+    ? target
+    : ['server', 'pc', 'router', 'switch'].map(type =>
+        peers.find(d => d.type === type && d.interfaces.some(i => i.ip))?.interfaces.find(i => i.ip)?.ip
+      ).find(Boolean);
+  return { ok: true, topology: { devices, links }, srcDeviceId: source.id, dstIp };
 }
 
 // ============================================================
@@ -354,7 +395,11 @@ export function buildVisionMessages(userText: string, imageDataUrl: string): Cha
       role: 'system',
       content:
         '你是一名资深网络工程师，擅长把手绘拓扑图/截图转换为可执行的标准拓扑 JSON。' +
-        '只输出 JSON，不要多余解释。端口名统一采用 G0/0/x 格式。' +
+        '只输出 JSON，不要多余解释。保留图中设备名和端口名，连线两端必须对应已有接口。按图布局，坐标不要重叠。' +
+        '选择内网 PC 到外部服务器作为默认测试路径，填写 srcDeviceId 和 dstIp。掩码用点分十进制。' +
+        '根据标注补齐主机地址和网关、双向 staticRoutes（数组元素含 destination CIDR 和 nextHop IP）。' +
+        '单臂路由子接口填 parentInterface 和数字 vlanId。仅模拟单区域 OSPF，自动获取地址用预置地址代替。' +
+        '明确要求出口 NAT 时，在指定路由器设置 natRequirement 和 natOutbound，二者均为含 egressInterface 和 aclSrcCidr 的对象，源 CIDR 覆盖所有指定内网。' +
         TOPOLOGY_JSON_SCHEMA_HINT,
     },
     {

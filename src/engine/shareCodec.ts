@@ -87,7 +87,7 @@ function optionalText(value: unknown, validate: (text: string) => boolean): bool
   return value === undefined || value === '' || (typeof value === 'string' && validate(value));
 }
 
-function isTopology(value: unknown): value is Topology {
+export function isTopology(value: unknown): value is Topology {
   if (!value || typeof value !== 'object') return false;
   const topo = value as Record<string, unknown>;
   if (!Array.isArray(topo.devices) || !Array.isArray(topo.links)) return false;

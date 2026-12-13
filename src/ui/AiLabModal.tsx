@@ -133,10 +133,25 @@ export default function AiLabModal({
   const [visionError, setVisionError] = useState('');
 
   const tpl: AiLabTemplate = AI_LAB_TEMPLATES[tplIdx];
+  const runId = useRef(0);
+  const request = useRef<AbortController | null>(null);
+  const resetRun = useCallback(() => {
+    ++runId.current;
+    request.current?.abort();
+    setVisionBusy(false);
+    setVisionError('');
+    setStage('idle');
+  }, []);
+  useEffect(() => () => {
+    ++runId.current;
+    request.current?.abort();
+  }, []);
 
   // ---------- 共用：把一套（含幻觉）拓扑跑进「3步流水线」 ----------
   const runPipeline = useCallback(
     (extracted: Topology, src: string, dst: string, label: string, note: string) => {
+      const id = ++runId.current;
+      setVisionError('');
       setStage('generating');
       setHalluResult(null);
       setFixedTopo(null);
@@ -149,12 +164,14 @@ export default function AiLabModal({
 
       // Step 1：模拟"AI/识图"初版生成
       window.setTimeout(() => {
+        if (id !== runId.current) return;
         // Step 2：确定性引擎静默验真
         const r = simulatePing(extracted, src, dst);
         setHalluResult(r);
         setStage('verifying');
 
         window.setTimeout(() => {
+          if (id !== runId.current) return;
           // Step 3：自动纠错 & 复测（最多 4 轮 applyFix，直到修通）
           const outcome = repairUntilGreen(extracted, src, dst);
           setFixedTopo(outcome.topology);
@@ -191,17 +208,26 @@ export default function AiLabModal({
 
   // ---------- 图片读取 ----------
   const readFileAsDataUrl = useCallback((file: File) => {
-    if (!file.type.startsWith('image/')) return;
+    resetRun();
+    const id = runId.current;
+    setImageDataUrl(null);
+    if (!file.type.startsWith('image/')) {
+      setVisionError('请选择图片文件。');
+      return;
+    }
     const reader = new FileReader();
+    reader.onerror = () => {
+      if (id === runId.current) setVisionError('读取图片失败，请重新选择文件。');
+    };
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
+      if (id === runId.current && typeof reader.result === 'string') {
         setImageDataUrl(reader.result);
         setImageName(file.name);
         setVisionError('');
       }
     };
     reader.readAsDataURL(file);
-  }, []);
+  }, [resetRun]);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -234,7 +260,7 @@ export default function AiLabModal({
 
   // ---------- 真视觉大模型调用 ----------
   const handleVisionGenerate = async () => {
-    setVisionError('');
+    resetRun();
     const key = apiKey.trim();
     if (!key) {
       setVisionError('请先填入 API Key（仅保存在你浏览器 localStorage），或改用上方免 Key 样例。');
@@ -244,6 +270,10 @@ export default function AiLabModal({
       setVisionError('请先上传 / 拖拽 / Ctrl+V 粘贴一张拓扑图，再调用视觉模型。');
       return;
     }
+    const controller = new AbortController();
+    request.current = controller;
+    const id = runId.current;
+    const timeout = window.setTimeout(() => controller.abort(), 90000);
     setVisionBusy(true);
     try {
       localStorage.setItem(API_KEY_STORAGE, key);
@@ -252,6 +282,7 @@ export default function AiLabModal({
 
       const messages = buildVisionMessages(caption.trim(), imageDataUrl);
       const resp = await fetch(apiBase.trim() || DEFAULT_API_BASE, {
+        signal: controller.signal,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -267,6 +298,8 @@ export default function AiLabModal({
         throw new Error(`接口返回 HTTP ${resp.status}，请检查接口地址、密钥和模型权限`);
       }
       const data = await resp.json();
+      if (id !== runId.current) return;
+      if (data?.choices?.[0]?.finish_reason === 'length') throw new Error('拓扑 JSON 被截断，请提高模型输出上限或简化拓扑');
       const content: string | undefined = data?.choices?.[0]?.message?.content;
       if (!content) throw new Error('模型返回为空');
       if (content.includes(key)) throw new Error('接口返回了敏感信息，已停止处理');
@@ -275,24 +308,23 @@ export default function AiLabModal({
       if (!parsed.ok || !parsed.topology) {
         throw new Error(parsed.error ?? '解析失败');
       }
-      // 自动推断 src/dst：取第一个 pc/server 设备当源、第一个非本机 IP 当目的
-      const srcDevice =
-        parsed.topology.devices.find((d) => d.type === 'pc') ?? parsed.topology.devices[0];
-      const dstIface =
-        parsed.topology.devices
-          .flatMap((d) => d.interfaces.map((i) => ({ d, i })))
-          .find(({ i }) => i.ip && i.ip !== srcDevice.interfaces.find((x) => x.ip)?.ip);
+      if (!parsed.srcDeviceId || !parsed.dstIp) throw new Error('缺少测试源或目标 IP，请在补充要求中指定设备和地址');
       runPipeline(
         parsed.topology,
-        srcDevice.id,
-        dstIface?.i.ip ?? '1.1.1.1',
+        parsed.srcDeviceId,
+        parsed.dstIp,
         '识图结果（视觉模型）',
-        '视觉大模型已从拓扑图中提取网元与连线初版，正在交由确定性引擎验真…',
+        `模型返回 ${parsed.topology.devices.length} 台设备、${parsed.topology.links.length} 条连线。验真路径：${parsed.srcDeviceId} → ${parsed.dstIp}。请对照原图核对。`,
       );
     } catch (err) {
-      setVisionError(`识图失败：${err instanceof Error ? err.message : String(err)}。保底模板依然可用。`);
+      if (id === runId.current) setVisionError(controller.signal.aborted ? '识图超时，请重试。' :
+        `识图失败：${err instanceof Error ? err.message : String(err)}。可改用内置样例。`);
     } finally {
-      setVisionBusy(false);
+      window.clearTimeout(timeout);
+      if (request.current === controller) {
+        request.current = null;
+        setVisionBusy(false);
+      }
     }
   };
 
@@ -489,7 +521,7 @@ export default function AiLabModal({
               {AI_LAB_TEMPLATES.map((t, i) => (
                 <button
                   key={t.id}
-                  onClick={() => { setTplIdx(i); setStage('idle'); setHalluResult(null); setFixedTopo(null); setFixedResult(null); }}
+                  onClick={() => { setTplIdx(i); resetRun(); }}
                   className={`rounded border px-2 py-1.5 text-left text-[11px] ${i === tplIdx ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted hover:border-brand'}`}
                 >
                   {t.title}
@@ -505,11 +537,11 @@ export default function AiLabModal({
           <section className="rounded-lg border border-line bg-canvas p-2.5">
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">② 识图建网（手绘/截图上传）</div>
 
-            {/* 2 个免 Key 保底识图样例 */}
-            <div className="mb-2 grid grid-cols-2 gap-1.5">
+            <div className="mb-2 grid gap-1.5 sm:grid-cols-3">
               {VISION_SAMPLES.map((s) => (
                 <button
                   key={s.id}
+                  disabled={visionBusy}
                   onClick={() => handleRunVisionSample(s)}
                   className="flex items-start gap-1.5 rounded border border-line bg-white px-2 py-1.5 text-left text-[11px] text-ink-muted hover:border-brand hover:text-brand"
                 >
@@ -539,7 +571,7 @@ export default function AiLabModal({
                 <div className="space-y-2">
                   <img src={imageDataUrl} alt="拓扑图" className="mx-auto max-h-40 rounded border border-line" />
                   <div className="text-[10px] text-ink-faint">
-                    {imageName || '已加载图片'} · <button className="text-brand underline" onClick={() => { setImageDataUrl(null); setImageName(''); }}>移除</button>
+                    {imageName || '已加载图片'} · <button className="text-brand underline" onClick={() => { resetRun(); setImageDataUrl(null); setImageName(''); }}>移除</button>
                   </div>
                 </div>
               ) : (
@@ -573,16 +605,26 @@ export default function AiLabModal({
             </label>
           </section>
 
-          <button
+          {visionError && <p role="alert" className="text-xs text-danger-deep">{visionError}</p>}
+          {imageDataUrl ? <div className="space-y-2 text-xs">
+            <p>图片已在本机预览。识别自己的图片需要支持图片输入的模型和 API Key。内置样例不会读取图片。</p>
+            <button className="w-full rounded bg-brand px-3 py-2 font-semibold text-white"
+              onClick={() => {
+                setShowAdvanced(true);
+                advancedRef.current?.scrollIntoView({ block: 'start' });
+              }}>
+              {visionBusy ? '正在识图…' : '配置视觉模型 · 下一步确认发送图片'}
+            </button>
+          </div> : <button
             onClick={handleRunLanguageTpl}
             disabled={stage === 'generating' || stage === 'verifying'}
             className="flex w-full items-center justify-center gap-1.5 rounded bg-brand px-3 py-2 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-60"
           >
             <Wand2 size={13} /> 生成并验真（自然语言模板）
-          </button>
+          </button>}
 
           {/* ---------- 三步流水线展示 ---------- */}
-          {stage === 'idle' && (
+          {stage === 'idle' && !imageDataUrl && (
             <p className="rounded-md border border-dashed border-line bg-white px-2.5 py-2 text-[11px] leading-snug text-ink-faint">
               尚未运行：点上方「生成并验真」或任一识图样例，开始「生成 → 验真 → 纠错」3 步流水线。
             </p>
@@ -638,7 +680,7 @@ export default function AiLabModal({
                   </div>
                   <p className="mt-1 leading-snug text-ink">
                     {fixedResult.success
-                      ? `applyFix 已修正，复测全绿：${fixedResult.summary}`
+                      ? `${halluResult?.success ? '初版已通过，无需修复' : '修复后复测通过'}：${fixedResult.summary}`
                       : '纠错后仍有残留问题，请人工复核。'}
                   </p>
                   {fixedTopo && activeExtracted && (
@@ -647,13 +689,13 @@ export default function AiLabModal({
                         onClick={() => onLoadTopology(activeExtracted, activeSrc, activeDst)}
                         className="flex-1 rounded border border-line bg-white px-2 py-1 text-[11px] text-ink-muted hover:border-danger hover:text-danger"
                       >
-                        加载幻觉版到画布亲测
+                        加载初版到画布
                       </button>
                       <button
                         onClick={() => onLoadTopology(fixedTopo, activeSrc, activeDst)}
                         className="flex-1 rounded bg-ok px-2 py-1 text-[11px] font-semibold text-white hover:opacity-90"
                       >
-                        加载修复版到画布
+                        {fixedResult.success ? '加载验真版到画布' : '加载待复核版到画布'}
                       </button>
                     </div>
                   )}
@@ -710,7 +752,6 @@ export default function AiLabModal({
                   setApiKey('');
                   localStorage.removeItem(API_KEY_STORAGE);
                 }}>清除本机识图密钥</button>
-                {visionError && <p className="text-[11px] text-danger-deep">{visionError}</p>}
                 <button
                   onClick={handleVisionGenerate}
                   disabled={visionBusy}

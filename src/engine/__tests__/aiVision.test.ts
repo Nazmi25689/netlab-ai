@@ -1,5 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { parseModelTopology, buildVisionMessages, VISION_SAMPLES, repairUntilGreen } from '../aiVision';
+import { campusNat } from '../../scenarios/campusNat';
+import { simulatePing } from '../simulator';
+
+describe('校园网识图验真', () => {
+  it('保留路由、出口 NAT 与指定测试路径，三组 VLAN 都能往返', () => {
+    const { topology } = repairUntilGreen(campusNat.topology, 'pc0', campusNat.dstIp);
+    const parsed = parseModelTopology(JSON.stringify({ topology, srcDeviceId: 'pc3', dstIp: campusNat.dstIp }));
+    expect(parsed).toMatchObject({ ok: true, srcDeviceId: 'pc3', dstIp: campusNat.dstIp });
+    for (const src of campusNat.natCheck!.sourceIds) {
+      const ping = simulatePing(parsed.topology!, src, parsed.dstIp!);
+      expect(ping.success).toBe(true);
+      expect(ping.steps.filter(s => s.packetSnapshot?.natTranslated).map(s => s.deviceId)).toEqual(['r3', 'r3']);
+    }
+  });
+
+  it('未指定路径时优先选服务器，指定其他目标时保留指定地址', () => {
+    expect(parseModelTopology(JSON.stringify(campusNat.topology)).dstIp).toBe(campusNat.dstIp);
+    expect(parseModelTopology(JSON.stringify({ topology: campusNat.topology, dstIp: '200.10.20.3' })).dstIp).toBe('200.10.20.3');
+  });
+
+  it('拒绝无效的路由与 NAT 配置', () => {
+    for (const invalid of [{ staticRoutes: [{destination:'0.0.0.0/0'}] },
+      { natOutbound: {egressInterface:'G0/1', aclSrcCidr:'bad'} }]) {
+      const topo = structuredClone(campusNat.topology);
+      Object.assign(topo.devices.find(d => d.id === 'r3')!, invalid);
+      expect(parseModelTopology(JSON.stringify(topo)).ok).toBe(false);
+    }
+  });
+});
 
 describe('parseModelTopology', () => {
   it('解析合法的裸 JSON 拓扑', () => {
@@ -93,7 +122,7 @@ describe('VISION_SAMPLES', () => {
 });
 
 describe('repairUntilGreen（防幻觉自动纠错闭环）', () => {
-  it('两个识图样例经自动纠错后全部 Ping 通', () => {
+  it('识图样例经自动纠错后全部 Ping 通', () => {
     for (const s of VISION_SAMPLES) {
       // 先证明初始识图结果确有幻觉（Ping 不通）
       const initial = repairUntilGreen(s.extracted, s.srcDeviceId, s.dstIp, 0);
