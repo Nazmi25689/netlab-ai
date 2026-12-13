@@ -718,6 +718,8 @@ export default function App() {
     const loadHash = async () => {
       const token = ++hashLoadTokenRef.current;
       const hash = window.location.hash;
+      setLab(hash === '#campus');
+      if (hash === '#campus') takeOver();
       if (!hash.startsWith('#topo=')) return;
       const payload = await decodeTopologyFromHash(hash);
       if (token !== hashLoadTokenRef.current) return;
@@ -730,7 +732,7 @@ export default function App() {
       window.removeEventListener('hashchange', loadHash);
       hashLoadTokenRef.current += 1;
     };
-  }, [loadCustomTopology]);
+  }, [loadCustomTopology, takeOver]);
 
   // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」；通过后不再可看（首次成绩已成定局）
   const handleRevealHint = useCallback(() => {

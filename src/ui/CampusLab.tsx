@@ -51,6 +51,7 @@ const targets: Table = {
   SW0: '连接 R5、PC6 和 Server0，使用默认 VLAN。',
 };
 const initial = plan().configs;
+const maxInputLength = 512 * 1024;
 function fault(config: Table) {
   return { ...config, R3: config.R3.replace(' ip nat outside\n', '') };
 }
@@ -66,6 +67,7 @@ export function CampusLab({ close }: { close: () => void }) {
   const [work, E] = useState<Table>(() => fault(initial)),
     [logs, L] = useState<Table>({});
   const [example, X] = useState(false);
+  const [inputError, setInputError] = useState('');
   const [show, H] = useState(false);
   const { tests, issues, backbone, ppp, advertised } = useMemo(
     () => simulate(ref.configs, work, prefix, map),
@@ -78,7 +80,7 @@ export function CampusLab({ close }: { close: () => void }) {
   const ready = /^hostname\s+\S+/im.test(raw) && /^interface\s+\S+/im.test(raw);
   const list = live
     ? ready
-      ? audit(d, ref.configs[d], raw, true)
+      ? audit(d, ref.configs[d], raw, true, prefix)
       : []
     : issues.filter((x) => x.device === d);
   const mismatch = live && ready && raw.match(/^hostname\s+(\S+)/im)?.[1].toUpperCase() !== d;
@@ -100,6 +102,7 @@ export function CampusLab({ close }: { close: () => void }) {
           ? '模拟 Ping 通过'
           : '模拟未通过';
   function select(device: string) {
+    setInputError('');
     D(device);
     H(false);
   }
@@ -146,6 +149,7 @@ export function CampusLab({ close }: { close: () => void }) {
                 key={t}
                 className={tab === i ? 'on' : ''}
                 onClick={() => {
+                  setInputError('');
                   T(i);
                   H(false);
                 }}
@@ -249,6 +253,7 @@ export function CampusLab({ close }: { close: () => void }) {
                     : '粘贴完整 show running-config，可追加 show ip interface brief。仅在本页处理，请先脱敏。'
                   : targets[d]}
               </p>
+              {inputError && <p role="alert">{inputError}</p>}
               <textarea
                 aria-label="设备配置"
                 spellCheck={false}
@@ -258,6 +263,11 @@ export function CampusLab({ close }: { close: () => void }) {
                 value={live ? raw : show ? ref.configs[d] : work[d]}
                 onChange={(e) => {
                   const v = e.target.value;
+                  if (v.length > maxInputLength) {
+                    setInputError('输入超过 524288 个字符，未更新。请按设备拆分，当前结果仍对应原内容。');
+                    return;
+                  }
+                  setInputError('');
                   if (live) {
                     L({ ...logs, [d]: redact(v) });
                     if (d === 'R3') X(false);
@@ -268,6 +278,7 @@ export function CampusLab({ close }: { close: () => void }) {
                 {live ? (
                   <button
                     onClick={() => {
+                      setInputError('');
                       L({ ...logs, [d]: '' });
                       if (d === 'R3') X(false);
                     }}
