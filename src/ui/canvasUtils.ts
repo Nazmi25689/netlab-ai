@@ -113,10 +113,76 @@ export function pickConnectPort(topology: Topology, device: Device): string | nu
     if (link.source.deviceId === device.id) used.add(link.source.port);
     if (link.target.deviceId === device.id) used.add(link.target.port);
   }
-  const idle = device.interfaces.filter((iface) => !used.has(iface.name));
+  const idle = device.interfaces.filter((iface) => !iface.parentInterface && !used.has(iface.name));
   if (idle.length === 0) return null;
   const withIp = idle.filter((iface) => iface.ip);
   const candidates = withIp.length > 0 ? withIp : idle;
   candidates.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   return candidates[0].name;
+}
+
+/** 下一个未占用的物理端口编号（自动复用被删除后空缺的编号） */
+export function nextPort(device: Device): string {
+  const names = new Set(device.interfaces.map((iface) => iface.name));
+  let index = 1;
+  while (names.has(`G0/0/${index}`)) index += 1;
+  return `G0/0/${index}`;
+}
+
+/**
+ * 表单编辑设备后的拓扑协调：
+ * - 删除接口 → 同步移除引用该接口的链路（Bug：可视化删接口后连线残留）；
+ * - 重命名接口 → 同步改写该设备的链路端点、子接口父口、静态路由出接口与 NAT 出口；
+ * - 其余改动（IP / 掩码 / 网关等）原样保留所有链路。
+ */
+export function updateDevicePorts(topology: Topology, next: Device): Topology {
+  const device = topology.devices.find((item) => item.id === next.id);
+  if (!device) return topology;
+  const ports = new Set(next.interfaces.map((iface) => iface.name));
+  const renamed =
+    device.interfaces.length === next.interfaces.length
+      ? device.interfaces.findIndex((iface, index) => iface.name !== next.interfaces[index].name)
+      : -1;
+  const previousName = device.interfaces[renamed]?.name;
+  const newName = next.interfaces[renamed]?.name;
+  const resolvePort = (port: string): string | undefined => {
+    if (port === previousName) return newName;
+    return ports.has(port) ? port : undefined;
+  };
+
+  // 同步引用物理接口的子接口、静态路由和 NAT 出口。
+  const updated = { ...next };
+  if (renamed >= 0 || ports.size < device.interfaces.length) {
+    updated.interfaces = next.interfaces.flatMap((iface) => {
+      if (!iface.parentInterface) return [iface];
+      const parentInterface = resolvePort(iface.parentInterface);
+      if (parentInterface) return [{ ...iface, parentInterface }];
+      ports.delete(iface.name);
+      return [];
+    });
+    updated.staticRoutes = next.staticRoutes?.flatMap((route) => {
+      if (!route.interfaceName) return [route];
+      const interfaceName = resolvePort(route.interfaceName);
+      return interfaceName ? [{ ...route, interfaceName }] : [];
+    });
+    if (next.natOutbound) {
+      const egressInterface = resolvePort(next.natOutbound.egressInterface);
+      updated.natOutbound = egressInterface ? { ...next.natOutbound, egressInterface } : undefined;
+    }
+  }
+  const updateEndpoint = (endpoint: Link['source']): Link['source'] | null => {
+    if (endpoint.deviceId !== next.id) return endpoint;
+    const port = resolvePort(endpoint.port);
+    return port ? { ...endpoint, port } : null;
+  };
+  const links = topology.links.flatMap((link) => {
+    const source = updateEndpoint(link.source);
+    const target = updateEndpoint(link.target);
+    return source && target ? [{ ...link, source, target }] : [];
+  });
+  return {
+    ...topology,
+    devices: topology.devices.map((item) => (item.id === next.id ? updated : item)),
+    links,
+  };
 }

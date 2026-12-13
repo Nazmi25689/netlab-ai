@@ -343,6 +343,18 @@ describe('静态路由与 OSPF', () => {
     };
   }
 
+  it('直连线错接空白口时，OSPF 必须绕行实际可达的邻居', () => {
+    const topology = ospfTopology();
+    const r1 = topology.devices.find((device) => device.id === 'r1')!;
+    r1.interfaces.push(port('G0/0/3'));
+    const direct = topology.links.find((edge) => edge.source.deviceId === 'r1' && edge.target.deviceId === 'r3')!;
+    direct.source.port = 'G0/0/3';
+
+    const result = simulatePing(topology, 'pc1', '10.0.30.10');
+    expect(result.success).toBe(true);
+    expect(result.forward.map((step) => step.deviceId)).toEqual(['pc1', 'r1', 'r2', 'r3', 'pc3']);
+  });
+
   it('三台路由器开启 OSPF 后自动收敛，并优先选择直连的最短路径', () => {
     const result = simulatePing(ospfTopology(), 'pc1', '10.0.30.10');
 
@@ -585,5 +597,24 @@ describe('CLI 导出', () => {
     expect(output).toContain('access-list 100 permit icmp 10.0.10.0 0.0.0.255 10.0.30.0 0.0.0.255');
     expect(output).toContain('ip access-group 100 in');
     expect(output).toContain('ip route 10.0.30.0 255.255.255.0 10.0.20.2');
+  });
+});
+
+describe('多网卡终端的物理路径', () => {
+  it.each([
+    ['G0/0/1', 'G0/0/2'],
+    ['G0/0/2', 'G0/0/1'],
+    ['G0/0/2', 'G0/0/2'],
+  ])('配置 IP 在一号口时错接 %s → %s 会丢包，接回一号口后恢复', (source, target) => {
+    const a = host('a', 'PC-A', '192.168.50.10');
+    const b = host('b', 'PC-B', '192.168.50.20');
+    a.interfaces.push(port('G0/0/2'));
+    b.interfaces.push(port('G0/0/2'));
+    const topology = { devices: [a, b], links: [link(['a', source], ['b', target])] };
+    const failed = simulatePing(topology, 'a', '192.168.50.20');
+    expect(failed.success).toBe(false);
+    expect(failed.failure?.layer).toBe('L1');
+    topology.links = [link(['a', 'G0/0/1'], ['b', 'G0/0/1'])];
+    expect(simulatePing(topology, 'a', '192.168.50.20').success).toBe(true);
   });
 });

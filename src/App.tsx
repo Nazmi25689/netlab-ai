@@ -23,7 +23,7 @@ import CliExportModal from './ui/CliExportModal';
 import AiLabModal, { type HunterAnswerPayload } from './ui/AiLabModal';
 import LearningProfileModal from './ui/LearningProfileModal';
 import DefenseModal from './ui/DefenseModal';
-import { IDLE_ANIMATION, pickConnectPort, topologyToCanvas, type AnimationState } from './ui/canvasUtils';
+import { IDLE_ANIMATION, nextPort, pickConnectPort, topologyToCanvas, updateDevicePorts, type AnimationState } from './ui/canvasUtils';
 
 import { SCENARIO_PRESETS, DEFAULT_PRESET, grantsClearance, type ScenarioPreset } from './scenarios/presets';
 import { simulatePing } from './engine/simulator';
@@ -249,19 +249,19 @@ export default function App() {
     tourTimersRef.current = [];
   }, []);
 
-  // 停止导览：清定时器、收进度条，保留当前画面交给用户接管
+  // 停止导览：清定时器、收进度条，保留当前画面交给用户接管；
+  // 若动画还没播完（结论未揭晓），同步结束播放状态并清掉这次未完成的诊断，
+  // 避免 A4 报告一直处于「播放中」被禁用，也避免把半途中断的结果写进报告。
   const stopTour = useCallback(() => {
     clearTourTimers();
     clearDiagTimers();
-    setPlayingIndex(-1);
-    setAnim((prev) => ({ ...prev, packets: {} }));
-    setConclusionRevealed(true);
+    if (!conclusionRevealed) clearDiagnosisView();
     tourActiveRef.current = false;
     setTourActive(false);
     setTourIdx(-1);
     setAiLabAutoRun(false);
     setTourHighlightIssueId(undefined);
-  }, [clearDiagTimers, clearTourTimers]);
+  }, [clearDiagTimers, clearDiagnosisView, clearTourTimers, conclusionRevealed]);
 
   // 导览期间用户一旦手动操作，立即停止导览把控制权交还用户（避免定时器覆盖用户操作）
   const takeOver = useCallback(() => {
@@ -485,7 +485,24 @@ export default function App() {
       !deviceIds.has(link.source.deviceId) && !deviceIds.has(link.target.deviceId));
     setTopology({ ...topology, devices, links });
     if (selectedDeviceId && deviceIds.has(selectedDeviceId)) setSelectedDeviceId(null);
-    if (deviceIds.has(srcDeviceId)) setSrcDeviceId(devices[0]?.id ?? '');
+    if (deviceIds.has(srcDeviceId)) {
+      const source = devices.find((device) => device.type === 'pc') ?? devices[0];
+      setSrcDeviceId(source?.id ?? '');
+      setShareNotice(source ? `原发包源已删除，当前源设备已切换为 ${source.name}。` : '画布已清空，请先添加设备再发包。');
+    }
+    // 删除考题涉及的设备（源设备或故障设备）会让本场考试无法继续，自动结束并提示重考。
+    const session = examSessionRef.current;
+    const current = session.exam;
+    if (
+      current &&
+      (deviceIds.has(current.srcDeviceId) || current.faults.some((fault) => deviceIds.has(fault.deviceId)))
+    ) {
+      examBaseRef.current = null;
+      setExamSession(endExamSession(session));
+      setExamElapsed(0);
+      setExamGrade(null);
+      setExamNotice('原考题已结束：考题涉及的设备被删除，需要重新出题。');
+    }
   };
 
   const savePositions = (moved: Node[]) => {
@@ -503,6 +520,7 @@ export default function App() {
   // 拉线连接
   const onConnect = useCallback(
     (conn: Connection) => {
+      if (conn.source === conn.target) return;
       beginTopologyEdit();
       // 同步回 topology.links
       setTopology((prev) => {
@@ -543,9 +561,9 @@ export default function App() {
     setSelectedDeviceId(node.id);
     setRightTab('config');
     if (isMobile) setMobilePanel('right');
-    // 盲排考场：点开与故障无关的设备会计入错题画像
+    // 盲排考场：点开与故障无关的设备会计入错题画像；本场已通过（成绩定格）后不再记账
     const current = examRef.current;
-    if (current && !current.faults.some((fault) => fault.deviceId === node.id)) {
+    if (current && !examSessionRef.current.passedRecorded && !current.faults.some((fault) => fault.deviceId === node.id)) {
       const device = topologyRef.current.devices.find((item) => item.id === node.id);
       recordIrrelevantClick({
         deviceName: device?.name ?? node.id,
@@ -560,14 +578,12 @@ export default function App() {
   );
 
   // 可视化表单修改设备配置：可能影响转发，须停掉旧动画并清除旧诊断，防止过期结果继续显示 / 被报告引用。
+  // 接口删除 / 重命名会通过 updateDevicePorts 同步改写关联链路，避免画布连线残留。
   // 设备拖动走 React Flow 的 onNodesChange，不经由这里，不会误清诊断。
   const updateSelectedDevice = useCallback(
     (next: Device) => {
       beginTopologyEdit();
-      setTopology((prev) => ({
-        ...prev,
-        devices: prev.devices.map((d) => (d.id === next.id ? next : d)),
-      }));
+      setTopology((prev) => updateDevicePorts(prev, next));
     },
     [beginTopologyEdit],
   );
@@ -1056,8 +1072,10 @@ export default function App() {
             📊 错题画像
           </button>
           <button
+            disabled={!srcDeviceId}
+            title={srcDeviceId ? undefined : '画布中没有可用的源设备'}
             onClick={() => { takeOver(); runDiagnosis(topology, srcDeviceId, dstIp); }}
-            className="flex items-center gap-1.5 whitespace-nowrap rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Play size={12} /> 发包诊断
           </button>
@@ -1481,12 +1499,4 @@ function findLinkForStep(topo: Topology, step: TraceStep) {
       (l.source.deviceId === step.deviceId && l.source.port === port) ||
       (l.target.deviceId === step.deviceId && l.target.port === port),
   );
-}
-
-function nextPort(device: Device): string {
-  for (let i = 1; i <= 24; i += 1) {
-    const name = `G0/0/${i}`;
-    if (!device.interfaces.some((iface) => iface.name === name)) return name;
-  }
-  return `G0/0/99`;
 }

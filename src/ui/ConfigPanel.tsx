@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
 import type { AclRule, Device, DeviceInterface, StaticRoute, Topology } from '../engine/types';
 import { inspectRoutingTable, isPrivateIpv4 } from '../engine/simulator';
+import { nextPort } from './canvasUtils';
 import { isIpv4, isValidCidr, isValidMask } from '../engine/ip';
 import CliTerminal from './CliTerminal';
 
@@ -98,11 +99,10 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
   };
 
   const addInterface = () => {
-    const seq = device.interfaces.length + 1;
     update({
       interfaces: [
         ...device.interfaces,
-        { name: `G0/0/${seq}`, mode: device.type === 'switch' ? 'access' : 'routed' },
+        { name: nextPort(device), mode: device.type === 'switch' ? 'access' : 'routed' },
       ],
     });
   };
@@ -246,8 +246,21 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
             <div key={idx} className="rounded border border-line bg-white p-1.5">
               <div className="flex items-center gap-1">
                 <input
-                  value={iface.name}
-                  onChange={(e) => updateInterface(idx, { name: e.target.value })}
+                  key={device.id + ':' + iface.name}
+                  defaultValue={iface.name}
+                  aria-label="接口名"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.currentTarget.blur();
+                    if (event.key === 'Escape') event.currentTarget.value = iface.name;
+                  }}
+                  onBlur={(event) => {
+                    const name = event.currentTarget.value.trim();
+                    if (!name || device.interfaces.some((item) => item.name === name)) {
+                      event.currentTarget.value = iface.name;
+                      return;
+                    }
+                    updateInterface(idx, { name });
+                  }}
                   className="w-24 rounded border border-line px-1 py-0.5 font-mono text-[10px] text-ink"
                 />
                 {device.type === 'switch' && (

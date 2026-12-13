@@ -276,12 +276,14 @@ function buildContext(topology: Topology): SimContext {
   return { topology, deviceMap, adjacency: buildAdjacency(topology, false), routeCache: new Map() };
 }
 
-/** 只允许交换机作为中间节点，路由器会终结二层广播域 */
+/** 只允许交换机作为中间节点，路由器会终结二层广播域；起点/终点必须从指定端口收发帧 */
 function findPath(
   adjacency: Map<string, Neighbor[]>,
   deviceMap: Map<string, Device>,
   fromId: string,
   toId: string,
+  fromPort: string,
+  toPort: string,
 ): PathEdge[] | null {
   if (fromId === toId) return [];
   const visited = new Set<string>([fromId]);
@@ -290,6 +292,9 @@ function findPath(
   while (queue.length > 0) {
     const current = queue.shift()!;
     for (const neighbor of adjacency.get(current.deviceId) ?? []) {
+      // 只有选定的三层接口（子接口取父口）才能收发本次帧：错接端口 = 没有可用路径
+      if (current.deviceId === fromId && neighbor.localPort !== fromPort) continue;
+      if (neighbor.deviceId === toId && neighbor.peerPort !== toPort) continue;
       if (visited.has(neighbor.deviceId)) continue;
       const edge: PathEdge = {
         fromDeviceId: current.deviceId,
@@ -309,17 +314,6 @@ function findPath(
     }
   }
   return null;
-}
-
-function findPhysicalPath(ctx: SimContext, fromId: string, toId: string): PathEdge[] | null {
-  return findPath(ctx.adjacency, ctx.deviceMap, fromId, toId);
-}
-
-/** 若把「模拟断线」的链路全部恢复，是否就存在物理路径（用于区分断线丢包与拓扑本身不通） */
-function blockedByDisabledLinks(ctx: SimContext, fromId: string, toId: string): boolean {
-  if (findPhysicalPath(ctx, fromId, toId)) return false;
-  const full = buildAdjacency(ctx.topology, true);
-  return findPath(full, ctx.deviceMap, fromId, toId) !== null;
 }
 
 function connectedEntries(device: Device): RoutingEntry[] {
@@ -365,9 +359,8 @@ function getOspfNeighbors(ctx: SimContext): Map<string, OspfNeighbor[]> {
   for (const router of routers) {
     for (const other of routers) {
       if (router.id === other.id) continue;
-      if (!findPhysicalPath(ctx, router.id, other.id)) continue;
 
-      const pair = findSharedSubnetPair(router, other);
+      const pair = findSharedSubnetPair(ctx, router, other);
       if (!pair) continue;
 
       result.get(router.id)?.push({
@@ -384,6 +377,7 @@ function getOspfNeighbors(ctx: SimContext): Map<string, OspfNeighbor[]> {
 }
 
 function findSharedSubnetPair(
+  ctx: SimContext,
   local: Device,
   remote: Device,
 ): { local: DeviceInterface; remote: DeviceInterface } | null {
@@ -394,6 +388,8 @@ function findSharedSubnetPair(
     for (const b of remoteIfaces) {
       if (!a.mask || !b.mask) continue;
       if (interfaceCidr(a.ip!, a.mask) === interfaceCidr(b.ip!, b.mask)) {
+        // 同一网段还不够：这两个接口之间必须真的有可用物理路径（错接端口不算邻居）
+        if (!findPath(ctx.adjacency, ctx.deviceMap, local.id, remote.id, macPortOf(a), macPortOf(b))) continue;
         return { local: a, remote: b };
       }
     }
@@ -769,6 +765,7 @@ function walkLayer2(
   fromDevice: Device,
   fromPort: string,
   toDeviceId: string,
+  toPort: string,
   vlanHint: number | undefined,
   direction: 'forward' | 'return',
   frame: FrameState,
@@ -777,7 +774,8 @@ function walkLayer2(
   const path = presetPath;
   if (!path) {
     const target = findDevice(ctx, toDeviceId);
-    const cutByUser = blockedByDisabledLinks(ctx, fromDevice.id, toDeviceId);
+    const cutByUser =
+      findPath(buildAdjacency(ctx.topology, true), ctx.deviceMap, fromDevice.id, toDeviceId, fromPort, toPort) !== null;
     const targetName = target?.name ?? toDeviceId;
     const drop = makeStep({
       direction,
@@ -788,10 +786,10 @@ function walkLayer2(
       status: 'drop',
       humanSummary: cutByUser
         ? `${fromDevice.name} 到 ${targetName} 的链路被模拟断线，而且没有可用的备用路径，目标不可达，数据包在这里被丢掉。`
-        : `${fromDevice.name} 和 ${targetName} 之间没有可用的物理链路，数据帧根本发不出去。`,
+        : `${fromDevice.name} 的 ${fromPort} 到 ${targetName} 的 ${toPort} 之间没有可用的物理链路，数据帧根本发不出去。`,
       techDetail: cutByUser
         ? `接口 ${fromPort} 的链路状态为 down（模拟断线）：二层拓扑搜索找不到通往 ${targetName} 的路径，OSPF 也无备用路由可绕行。`
-        : `接口 ${fromPort} 的链路状态为 down：二层拓扑搜索找不到通往 ${targetName} 的路径（可能的中间设备必须为交换机）。`,
+        : `接口 ${fromPort} 的链路状态为 down 或未接线：二层拓扑搜索找不到从 ${fromDevice.id} 的 ${fromPort} 到 ${targetName} 的 ${toPort} 的路径（可能的中间设备必须为交换机）。`,
       fixSuggestion: {
         kind: 'check-cabling',
         deviceId: fromDevice.id,
@@ -799,7 +797,7 @@ function walkLayer2(
         title: cutByUser ? '恢复被断开的链路后重测' : '检查物理连线与端口状态',
         description: cutByUser
           ? `在画布上点击对应连线上的「已断线 · 恢复」把链路恢复，或为 ${fromDevice.name} 到 ${targetName} 补一条备用路径。`
-          : `确认 ${fromDevice.name} 的 ${fromPort} 与目标设备之间的网线已连接，且两端端口没有被 shutdown。`,
+          : `确认 ${fromDevice.name} 的 ${fromPort} 与 ${targetName} 的 ${toPort} 之间的网线已连接，且两端端口没有被 shutdown。`,
       },
     });
     drop.packetSnapshot = frameSnapshot(frame);
@@ -1277,8 +1275,11 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
     if (egressIface.vlanId !== undefined) vlanHint = egressIface.vlanId;
     else if (device.type === 'router') vlanHint = 1;
 
-    // 先算出物理路径，才能确定这一跳线上帧的源/目的 MAC（出端口 → 对端入端口）
-    const path = findPhysicalPath(ctx, device.id, owner.device.id);
+    // 先算出物理路径，才能确定这一跳线上帧的源/目的 MAC（出端口 → 对端入端口）；
+    // 子接口收发的帧走其物理父口，错接端口的链路不构成可用路径
+    const sourcePort = macPortOf(egressIface);
+    const targetPort = macPortOf(owner.iface);
+    const path = findPath(ctx.adjacency, ctx.deviceMap, device.id, owner.device.id, sourcePort, targetPort);
     const firstEdge = path && path.length > 0 ? path[0] : undefined;
     const lastEdge = path && path.length > 0 ? path[path.length - 1] : undefined;
     const arrivedTagged = !isOrigin && inVlan !== undefined && inVlan !== 1;
@@ -1311,8 +1312,9 @@ function traceDirection(ctx: SimContext, options: TraceOptions): DirectionResult
     const walk = walkLayer2(
       ctx,
       device,
-      egressIface.name,
+      sourcePort,
       owner.device.id,
+      targetPort,
       vlanHint,
       options.direction,
       frame,

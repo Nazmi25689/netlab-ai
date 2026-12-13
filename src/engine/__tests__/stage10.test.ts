@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SCENARIO_PRESETS } from '../../scenarios/presets';
-import { pickConnectPort } from '../../ui/canvasUtils';
+import { nextPort, pickConnectPort, updateDevicePorts } from '../../ui/canvasUtils';
 import { DEFAULT_EXAM_SEED, emptyExamSession, injectRandomFaults, markExamPassRecorded, revealNextHint, revertFaults, submitExam, type ExamSession } from '../faultInjector';
 import { clearProfile, dimensionOfFaultKind, loadProfile, recordSuccess } from '../learningProfile';
 import type { Device, DeviceInterface, Topology } from '../types';
@@ -125,5 +125,40 @@ describe('盲排完成态回归：首次通过后锁定成绩', () => {
 
     const fresh = startExamOnDefaultPage();
     expect(fresh.passedRecorded).toBe(false);
+  });
+});
+
+describe('编辑已接线的接口', () => {
+  const a = pc('a', 'A', [iface('G0/0/1'), iface('G0/0/2')]);
+  const b = pc('b', 'B', [iface('G0/0/1'), iface('G0/0/2')]);
+  const network = topo([a, b], [1, 2].map((index) => ({
+    id: String(index),
+    source: { deviceId: 'a', port: `G0/0/${index}` },
+    target: { deviceId: 'b', port: `G0/0/${index}` },
+  })));
+
+  it('删除目标接口只移除对应链路，再添加时复用空缺编号', () => {
+    const edited = updateDevicePorts(network, { ...b, interfaces: [b.interfaces[1]] });
+    expect(edited.links).toEqual([network.links[1]]);
+    expect(nextPort(edited.devices[1])).toBe('G0/0/1');
+    expect(network.links).toHaveLength(2);
+  });
+
+  it('重命名只更新该设备的链路端点与 NAT 绑定', () => {
+    const router: Device = { ...a, type: 'router', natOutbound: { egressInterface: 'G0/0/1' } };
+    const edited = updateDevicePorts(topo([router, b], network.links), {
+      ...router, interfaces: [iface('G0/0/7'), a.interfaces[1]],
+    });
+    expect(edited.links[0].source.port).toBe('G0/0/7');
+    expect(edited.links[0].target.port).toBe('G0/0/1');
+    expect(edited.devices[0].natOutbound?.egressInterface).toBe('G0/0/7');
+  });
+
+  it('新连线不会占用逻辑子接口', () => {
+    const device = { ...a, interfaces: [
+      { ...iface('G0/0/1.10', '192.168.1.1'), parentInterface: 'G0/0/1' },
+      iface('G0/0/1'),
+    ] };
+    expect(pickConnectPort(topo([device]), device)).toBe('G0/0/1');
   });
 });
