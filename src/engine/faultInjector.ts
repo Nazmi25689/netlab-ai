@@ -81,6 +81,13 @@ export interface InjectedExam {
   seed: number;
 }
 
+export function removesExamDevice(exam: InjectedExam, removed: ReadonlySet<string>): boolean {
+  return removed.has(exam.srcDeviceId) ||
+    exam.faults.some(fault => removed.has(fault.deviceId)) ||
+    exam.faultedTopology.devices.some(device =>
+      removed.has(device.id) && device.interfaces.some(iface => iface.ip === exam.dstIp));
+}
+
 export interface ExamGrade {
   passed: boolean;
   /** 0~100：未过关为 0；过关后每条提示扣 HINT_PENALTY */

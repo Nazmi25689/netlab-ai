@@ -36,6 +36,7 @@ import {
   endExamSession,
   injectRandomFaults,
   markExamPassRecorded,
+  removesExamDevice,
   revealNextHint,
   submitExam,
   type ExamGrade,
@@ -490,13 +491,10 @@ export default function App() {
       setSrcDeviceId(source?.id ?? '');
       setShareNotice(source ? `原发包源已删除，当前源设备已切换为 ${source.name}。` : '画布已清空，请先添加设备再发包。');
     }
-    // 删除考题涉及的设备（源设备或故障设备）会让本场考试无法继续，自动结束并提示重考。
+    // 删除原题的端点或故障设备后结束考试，避免继续对失效的路径评分。
     const session = examSessionRef.current;
     const current = session.exam;
-    if (
-      current &&
-      (deviceIds.has(current.srcDeviceId) || current.faults.some((fault) => deviceIds.has(fault.deviceId)))
-    ) {
+    if (current && removesExamDevice(current, deviceIds)) {
       examBaseRef.current = null;
       setExamSession(endExamSession(session));
       setExamElapsed(0);

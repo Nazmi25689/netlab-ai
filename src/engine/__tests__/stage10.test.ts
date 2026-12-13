@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { repairUntilGreen } from '../aiVision';
+import { simulatePing } from '../simulator';
 import { SCENARIO_PRESETS } from '../../scenarios/presets';
 import { nextPort, pickConnectPort, updateDevicePorts } from '../../ui/canvasUtils';
-import { DEFAULT_EXAM_SEED, emptyExamSession, injectRandomFaults, markExamPassRecorded, revealNextHint, revertFaults, submitExam, type ExamSession } from '../faultInjector';
+import { DEFAULT_EXAM_SEED, emptyExamSession, injectRandomFaults, markExamPassRecorded, removesExamDevice, revealNextHint, revertFaults, submitExam, type ExamSession } from '../faultInjector';
 import { clearProfile, dimensionOfFaultKind, loadProfile, recordSuccess } from '../learningProfile';
 import type { Device, DeviceInterface, Topology } from '../types';
 
@@ -72,6 +74,15 @@ describe('盲排完成态回归：首次通过后锁定成绩', () => {
         : first;
     return { ...emptyExamSession(), exam };
   }
+
+  it('删除原题目标主机会结束考试，删除无关设备不影响考试', () => {
+    const exam = startExamOnDefaultPage().exam!;
+    const target = exam.faultedTopology.devices.find(d => d.interfaces.some(i => i.ip === exam.dstIp))!;
+    const unrelated = exam.faultedTopology.devices.find(d => d.id !== target.id && d.id !== exam.srcDeviceId)!;
+    const task = { ...exam, faults: [{ ...exam.faults[0], deviceId: exam.srcDeviceId }] };
+    expect(removesExamDevice(task, new Set([unrelated.id]))).toBe(false);
+    expect(removesExamDevice(task, new Set([target.id]))).toBe(true);
+  });
 
   it('通过后：阶梯提示被禁用、重复提交不改写成绩、画像只记一次', () => {
     clearProfile();
@@ -152,6 +163,20 @@ describe('编辑已接线的接口', () => {
     expect(edited.links[0].source.port).toBe('G0/0/7');
     expect(edited.links[0].target.port).toBe('G0/0/1');
     expect(edited.devices[0].natOutbound?.egressInterface).toBe('G0/0/7');
+  });
+
+  it('校园网出口改名后仍在同一接口验收 NAT，删除出口后清理绑定', () => {
+    const { topology, srcDeviceId, dstIp } = preset('trouble-campus-nat');
+    const fixed = repairUntilGreen(topology, srcDeviceId, dstIp).topology;
+    const router = fixed.devices.find(d => d.id === 'r3')!;
+    const renamed = updateDevicePorts(fixed, { ...router, interfaces: router.interfaces.map(i =>
+      i.name === 'G0/1' ? { ...i, name: 'WAN' } : i) });
+    const ping = simulatePing(renamed, srcDeviceId, dstIp);
+    expect(ping.steps.filter(s => s.packetSnapshot?.natTranslated)).toHaveLength(2);
+    expect(ping.success).toBe(true);
+    const next = renamed.devices.find(d => d.id === 'r3')!;
+    const removed = updateDevicePorts(renamed, { ...next, interfaces: next.interfaces.filter(i => i.name !== 'WAN') });
+    expect(removed.devices.find(d => d.id === 'r3')?.natRequirement).toBeUndefined();
   });
 
   it('新连线不会占用逻辑子接口', () => {

@@ -169,6 +169,10 @@ export function updateDevicePorts(topology: Topology, next: Device): Topology {
       const egressInterface = resolvePort(next.natOutbound.egressInterface);
       updated.natOutbound = egressInterface ? { ...next.natOutbound, egressInterface } : undefined;
     }
+    if (next.natRequirement) {
+      const egressInterface = resolvePort(next.natRequirement.egressInterface);
+      updated.natRequirement = egressInterface ? { ...next.natRequirement, egressInterface } : undefined;
+    }
   }
   const updateEndpoint = (endpoint: Link['source']): Link['source'] | null => {
     if (endpoint.deviceId !== next.id) return endpoint;
