@@ -1,13 +1,41 @@
-# NetLab AI（拓扑诊所）· v3.0
+# NetLab AI · 拓扑诊所
 
-> **零安装、纯前端、带确定性协议引擎防幻觉校验的浏览器网络工程仿真与 AI 排障教练**
-> 从「仿真器」进化为「教 → 练 → 评」全周期学习系统：看懂故障 → 一键修通 → 盲排考场实战 → 错题画像复盘 → 导出真机命令与 A4 实验报告。
+**当 PC0 能到网关，却访问不了校园网外的服务器，下一步该查哪条命令？** NetLab AI 把浏览器里的逐跳发包、Cisco IOS 配置核对和复测放在同一个实训流程中。核心流程离线可用，AI 识图与答辩按需开启。
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-traesite.cn-2563EB?style=flat-square)](https://37p0zzmzr5o3967ueen.traesite.cn)
-[![Tests](https://img.shields.io/badge/Vitest-156%2F156%20Passed-10B981?style=flat-square)](#本地运行与测试)
+[下载 v4.0 离线演示](https://github.com/Nazmi25689/netlab-ai/releases/download/v4.0.0/NetLab-AI-v4.html) · [查看版本差异](https://github.com/Nazmi25689/netlab-ai/compare/pre-v4...v4.0.0) · [测试用例](src/engine/campusAudit.test.ts)
+
+## 同一个 R3 出口故障，两个版本怎样定位？
+
+| [升级前 · 第十场景](https://github.com/Nazmi25689/netlab-ai/tree/pre-v4) | [v4.0 · 思科实训](https://github.com/Nazmi25689/netlab-ai/tree/v4.0.0) |
+| --- | --- |
+| [![旧版逐跳发包在 R3 定位到缺少 NAT](docs/v4/before.png)](docs/v4/before.png) | [![新版从模拟 IOS 输出定位外口缺少 NAT 标记，生成补丁与复测步骤](docs/v4/after.png)](docs/v4/after.png) |
+| 从画布发包，沿 PC0 → R3 检查丢包位置，修复模拟设备。 | 接口即使显示 up/up，仍可能缺少 `ip nat outside`。按接口检查配置，给出补丁和复测命令。 |
+| 预设主机地址、单区域 OSPF，外网按已连通链路处理。 | 支持可改地址前缀和接口映射，检查 DHCP、Area 100/0、PPP 与 CHAP，导出 9 台设备的参考命令。 |
+
+两张图均为应用截图。旧版使用 G0/1，新版按 2811 模板使用 FastEthernet0/0。右图输入是内置模拟记录。
+
+### 一分钟复现
+
+1. 下载 HTML，用桌面浏览器打开，点顶栏 **⑩ 思科实训 → 思科排错 → 载入 R3 故障示例**。
+2. 在左侧 `interface FastEthernet0/0` 段的 `exit` 前补一行 `ip nat outside`，观察右侧提示消失。实际排障时应在设备上应用核对过的补丁，再粘贴新输出复查。
+3. 切到独立的 **配置练习**，对 R3 做相同修改或点 **载入本机参考配置**。打开 **全网验收**，展开 PC0 的去程与回程，检查两次地址转换。
+4. 在 **连线与导出** 核对接口、下载参考方案。按连线表在 Packet Tracer 中搭建，依次验证六台电脑、R3 转换表和 R4/R5 串口。
+
+![修复参考练习后的 6 台电脑模拟结果和独立的 Packet Tracer 实测清单](docs/v4/verified.png)
+
+### 工程实现与验证边界
+
+- [地址与端口规划](src/scenarios/campusPlan.ts) 用同一份链路表生成接线清单、子接口、地址池和 PAT 命令，拒绝同设备端口冲突。
+- [本地配置分析](src/engine/campusAudit.ts) 按配置段匹配 IOS 参考项，另读接口状态和部分 show 输出。设备名不符时隐藏补丁。诊断前请自行脱敏，页面只过滤常见口令字段。
+- [发包引擎](src/engine/simulator.ts) 复用原有去程与回程模拟。练习按固定拓扑检查协议条件、分配示例租约并推导路由，检查通过后再发包。测试覆盖 6 台主机在 R3 的 SNAT 与反向转换。
+- **范围**　单上联教学模板，未实现完整 IOS 语义、动态协议协商、冗余链路 STP 或 .pkt 读写。等效命令可能被提示为差异，额外配置可能未被识别。诊断输入与练习隔离，导出的是参考方案。图中 6/6 仅指浏览器模拟，本版本尚未在 Packet Tracer 完成端到端实测。
+- **复现**　运行 `npm ci`、`npm test`、`npm run offline`。v4.0 通过 13 个测试文件中的 246 项测试，生成 `dist/NetLab-AI-v4.html`。本地开发用 `npm run dev`，在首页地址后加 `#campus` 直达实训。
+
+
+[![Tests](https://img.shields.io/badge/Vitest-246%2F246%20Passed-10B981?style=flat-square)](#本地运行与测试)
 [![Stack](https://img.shields.io/badge/React%2019%20%2B%20TypeScript-Vite%20%2B%20React%20Flow-6366F1?style=flat-square)](#技术栈与架构)
 
-**在线体验**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，无需登录与本地环境，打开后点顶栏「60 秒看亮点」自动串演全部核心能力；支持桌面端与手机端）
+**早期在线演示（v4 请用上方离线版）**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，无需登录与本地环境，打开后点顶栏「60 秒看亮点」自动串演全部核心能力；支持桌面端与手机端）
 
 ---
 
@@ -47,7 +75,7 @@
 
 ## v1.0 → v3.0 演进对比
 
-| 维度 | v1.0（Stage 1–4） | v3.0（Stage 5–9，当前） |
+| 维度 | v1.0（Stage 1–4） | v3.0（Stage 5–9，历史记录） |
 | :--- | :--- | :--- |
 | **单元测试** | 53 条 | **156 条**（×2.9，9 个测试文件） |
 | **仿真深度** | 静态拓扑 + 去/回程 Ping 引擎 | + 链路断线/恢复、OSPF 实时重收敛、**实时 RIB 路由表透视**、出口 Easy IP/PAT NAT、Wireshark 级逐跳报文头 |
@@ -95,7 +123,7 @@
 - **前端框架**：React 19 + TypeScript + Vite
 - **拓扑画布**：`@xyflow/react`（自定义设备节点 `DeviceNode` 与 SVG `animateMotion` 发光包点连线 `PacketEdge`）
 - **样式与图标**：Tailwind CSS（浅色工程图纸风） + `lucide-react`
-- **自动化测试**：Vitest（`156/156` 单元测试覆盖仿真引擎、修复执行器、9 大场景、识图清洗闭环、断线重收敛、NAT、Code Review、CLI 解释器、故障注入、幻觉猎手、学习画像与报告生成）
+- **自动化测试**：Vitest（`246/246` 单元测试覆盖仿真引擎、修复执行器、10 个场景、识图清洗闭环、断线重收敛、NAT、Code Review、CLI 解释器、故障注入、幻觉猎手、学习画像与报告生成）
 
 ```text
 src/
@@ -113,7 +141,7 @@ src/
 │   ├── aiVision.ts         # 识图 JSON 清洗、多模态 Prompt 与 repairUntilGreen 闭环纠错
 │   ├── reportBuilder.ts    # 白底 A4 实验报告 HTML 生成器
 │   ├── shareCodec.ts       # #topo= 零后端 URL 分享与 JSON 导入导出
-│   └── __tests__/          # 9 个测试文件 / 156 条 Vitest 单元测试
+│   └── __tests__/          # 含场景回归测试，另见 engine/campusAudit.test.ts
 ├── scenarios/              # 9 大教学/闯关预设场景与 AI 幻觉模板
 └── ui/                     # React Flow 画布、动画连线、诊断/配置/审查面板、CLI 终端与弹窗
 ```

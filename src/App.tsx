@@ -1,3 +1,4 @@
+import { CampusLab } from './ui/CampusLab';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
@@ -97,6 +98,7 @@ const TOUR_STEPS: TourStep[] = [
 ];
 
 export default function App() {
+  const [lab, setLab] = useState(location.hash === '#campus');
   const [topology, setTopology] = useState<Topology>(DEFAULT_PRESET.topology);
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
@@ -995,7 +997,7 @@ export default function App() {
           </div>
           <span className="text-sm font-semibold whitespace-nowrap">NetLab AI · 拓扑诊所</span>
           <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
-            v3.0
+            v4.0
           </span>
         </div>
 
@@ -1025,6 +1027,13 @@ export default function App() {
           <option value="custom">✨ AI / 自定义拓扑</option>
         </select>
 
+        <button className="rounded bg-blue-600 px-2 py-1 text-xs text-white" onClick={() => { takeOver(); setLab(true); }}>⑩ 思科实训</button>
+        {lab && (
+          <CampusLab close={() => {
+            setLab(false);
+            if (location.hash === '#campus') history.replaceState(null, '', location.pathname + location.search);
+          }} />
+        )}
         {/* 通关徽章 */}
         {cleared && (
           <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep shrink-0">
