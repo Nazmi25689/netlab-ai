@@ -187,3 +187,61 @@ describe('编辑已接线的接口', () => {
     expect(pickConnectPort(topo([device]), device)).toBe('G0/0/1');
   });
 });
+
+describe('错题画像容错：损坏的 localStorage 数据安全降级', () => {
+  const KEY = 'netlab-ai.learning-profile.v1';
+
+  function withLocalStorage(body: (memory: Map<string, string>) => void) {
+    const memory = new Map<string, string>();
+    const original = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (key: string) => memory.get(key) ?? null,
+        setItem: (key: string, value: string) => memory.set(key, value),
+        removeItem: (key: string) => memory.delete(key),
+      },
+    };
+    try {
+      body(memory);
+    } finally {
+      (globalThis as Record<string, unknown>).window = original;
+    }
+  }
+
+  it('非法统计值被钳制为零，NaN 权重回退默认权重，语法损坏回退空画像', () => {
+    withLocalStorage((memory) => {
+      memory.set(KEY, JSON.stringify({
+        version: 1,
+        stats: { route: { attempts: 'x', errors: -5 }, vlan: { attempts: 2, errors: 1 } },
+        mistakes: [{ source: 'exam-fail', dimension: 'route', title: 't', weight: null, count: 0 }],
+        irrelevantClicks: -3,
+      }));
+      const profile = loadProfile();
+      expect(profile.stats.route.attempts).toBe(0);
+      expect(profile.stats.route.errors).toBe(0);
+      expect(profile.stats.vlan.attempts).toBe(2);
+      expect(profile.mistakes).toHaveLength(1);
+      expect(profile.mistakes[0].weight).toBe(1);
+      expect(profile.mistakes[0].count).toBe(1);
+      expect(profile.irrelevantClicks).toBe(0);
+
+      memory.set(KEY, 'not json at all');
+      expect(loadProfile().stats.route.attempts).toBe(0);
+    });
+  });
+
+  it('损坏数据下记错题与记成功不产生 NaN 能力分', () => {
+    withLocalStorage((memory) => {
+      memory.set(KEY, JSON.stringify({
+        version: 1,
+        stats: { route: { attempts: 'x', errors: -5 } },
+        mistakes: [],
+        irrelevantClicks: -3,
+      }));
+      const after = recordSuccess('route');
+      expect(Number.isFinite(after.stats.route.attempts)).toBe(true);
+      expect(after.stats.route.attempts).toBe(1);
+      expect(after.stats.route.errors).toBe(0);
+    });
+  });
+});

@@ -269,4 +269,45 @@ describe('shareCodec 零后端分享编解码', () => {
       decodeTopologyFromHash(`#topo=v1.raw.${toBase64Url('{"v":1,"topology":{"devices":"oops","links":[]}}')}`),
     ).resolves.toBeNull();
   });
+
+  it('拒绝重复设备 / 链路 id、悬空链路端点与非数字 VLAN，防止画布与仿真表打架', () => {
+    const base = ospfPreset.topology;
+    const device = base.devices[0];
+    const wrap = (topology: unknown, extra: Record<string, unknown> = {}) =>
+      parseSharePayload(JSON.stringify({ v: 1, topology, ...extra }));
+
+    // 重复设备 id：React Flow key 撞车、仿真设备表互相覆盖
+    expect(wrap({ devices: [device, { ...device, name: 'clone' }], links: [] })).toBeNull();
+    // 重复链路 id
+    expect(wrap({ devices: base.devices, links: [base.links[0], { ...base.links[0] }] })).toBeNull();
+    // 链路端点引用不存在的设备（悬空连线 / 幽灵跳）
+    expect(
+      wrap({
+        devices: [device],
+        links: [{ id: 'L-ghost', source: { deviceId: 'ghost', port: 'G0/0/1' }, target: { deviceId: device.id, port: 'G0/0/1' } }],
+      }),
+    ).toBeNull();
+    // allowedVlans 里混入非数字：会以 NaN 进入二层转发计算
+    expect(
+      wrap({ devices: [{ ...device, interfaces: [{ name: 'G0/0/1', allowedVlans: [10, 'abc'] }] }], links: [] }),
+    ).toBeNull();
+  });
+
+  it('悬空源设备与非法目标 IP 拒绝；清空画布的空源目仍可导出往返', async () => {
+    const topology = ospfPreset.topology;
+    expect(parseSharePayload(JSON.stringify({ v: 1, topology, srcDeviceId: 'ghost' }))).toBeNull();
+    expect(parseSharePayload(JSON.stringify({ v: 1, topology, dstIp: '10.0.0.999' }))).toBeNull();
+    expect(parseSharePayload(JSON.stringify({ v: 1, topology, dstIp: 'not-an-ip' }))).toBeNull();
+
+    const empty = parseSharePayload(JSON.stringify({ v: 1, topology, srcDeviceId: '', dstIp: '' }));
+    expect(empty).not.toBeNull();
+    expect(empty?.srcDeviceId).toBe('');
+    expect(empty?.dstIp).toBe('');
+
+    const hash = await encodeTopologyToHash({ v: 1, topology, srcDeviceId: '', dstIp: '' });
+    const decoded = await decodeTopologyFromHash(hash);
+    expect(decoded?.srcDeviceId).toBe('');
+    expect(decoded?.dstIp).toBe('');
+    expect(decoded?.topology).toEqual(topology);
+  });
 });

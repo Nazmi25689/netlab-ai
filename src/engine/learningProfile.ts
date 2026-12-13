@@ -267,8 +267,8 @@ function sanitize(raw: unknown): LearningProfileData | undefined {
   const stats = emptyStats();
   for (const meta of SKILL_DIMENSIONS) {
     const stat = data.stats?.[meta.key];
-    if (stat && typeof stat.attempts === 'number' && typeof stat.errors === 'number') {
-      stats[meta.key] = { attempts: stat.attempts, errors: stat.errors };
+    if (stat && Number.isFinite(stat.attempts) && Number.isFinite(stat.errors)) {
+      stats[meta.key] = { attempts: Math.max(0, stat.attempts), errors: Math.max(0, stat.errors) };
     }
   }
 
@@ -284,9 +284,11 @@ function sanitize(raw: unknown): LearningProfileData | undefined {
       dimension: record.dimension,
       title: record.title,
       detail: typeof record.detail === 'string' ? record.detail : '',
-      createdAt: typeof record.createdAt === 'number' ? record.createdAt : Date.now(),
-      count: typeof record.count === 'number' && record.count > 0 ? record.count : 1,
-      weight: typeof record.weight === 'number' ? record.weight : DEFAULT_WEIGHT[record.source as MistakeSource] ?? 1,
+      createdAt: typeof record.createdAt === 'number' && Number.isFinite(record.createdAt) ? record.createdAt : Date.now(),
+      count: typeof record.count === 'number' && Number.isFinite(record.count) && record.count > 0 ? record.count : 1,
+      weight: typeof record.weight === 'number' && Number.isFinite(record.weight) && record.weight > 0
+        ? record.weight
+        : DEFAULT_WEIGHT[record.source as MistakeSource] ?? 1,
       scenarioId: typeof record.scenarioId === 'string' ? record.scenarioId : undefined,
       challengeId: typeof record.challengeId === 'string' ? record.challengeId : undefined,
     });
@@ -296,8 +298,10 @@ function sanitize(raw: unknown): LearningProfileData | undefined {
     version: 1,
     stats,
     mistakes: mistakes.slice(0, MAX_MISTAKES),
-    irrelevantClicks: typeof data.irrelevantClicks === 'number' ? data.irrelevantClicks : 0,
-    updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
+    irrelevantClicks: typeof data.irrelevantClicks === 'number' && Number.isFinite(data.irrelevantClicks)
+      ? Math.max(0, data.irrelevantClicks)
+      : 0,
+    updatedAt: typeof data.updatedAt === 'number' && Number.isFinite(data.updatedAt) ? data.updatedAt : Date.now(),
   };
 }
 
@@ -359,7 +363,7 @@ function withStat(
 export function recordMistake(input: MistakeInput): LearningProfileData {
   const profile = loadProfile();
   const dimension = input.dimension ?? dimensionOfFaultKind(input.faultKind ?? '');
-  const weight = input.weight ?? DEFAULT_WEIGHT[input.source];
+  const weight = input.weight ?? DEFAULT_WEIGHT[input.source] ?? 1;
   const id = `${input.source}:${dimension}:${input.title}`;
   const now = Date.now();
 

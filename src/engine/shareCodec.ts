@@ -92,10 +92,14 @@ export function isTopology(value: unknown): value is Topology {
   const topo = value as Record<string, unknown>;
   if (!Array.isArray(topo.devices) || !Array.isArray(topo.links)) return false;
 
+  const deviceIds = new Set<string>();
   for (const raw of topo.devices) {
     if (!raw || typeof raw !== 'object') return false;
     const device = raw as Record<string, unknown>;
     if (typeof device.id !== 'string' || typeof device.name !== 'string') return false;
+    // 重复设备 id 会让 React Flow 节点 key 撞车、仿真设备表互相覆盖、删除时误删多台
+    if (deviceIds.has(device.id)) return false;
+    deviceIds.add(device.id);
     if (!['pc', 'server', 'router', 'switch'].includes(String(device.type))) return false;
     const position = device.position as Record<string, unknown> | undefined;
     if (!Number.isFinite(position?.x) || !Number.isFinite(position?.y)) return false;
@@ -103,7 +107,9 @@ export function isTopology(value: unknown): value is Topology {
     for (const iface of device.interfaces) {
       if (typeof iface?.name !== 'string' || !optionalText(iface.ip, isIpv4) ||
           !optionalText(iface.gateway, isIpv4) || !optionalText(iface.mask, isValidMask)) return false;
-      if (iface.allowedVlans !== undefined && !Array.isArray(iface.allowedVlans)) return false;
+      // allowedVlans 必须是数字数组：非数字条目会以 NaN 进入二层 VLAN 转发计算
+      if (iface.allowedVlans !== undefined &&
+          (!Array.isArray(iface.allowedVlans) || iface.allowedVlans.some((vlan: unknown) => !Number.isFinite(vlan)))) return false;
     }
     if (device.staticRoutes !== undefined && (!Array.isArray(device.staticRoutes) ||
         device.staticRoutes.some(route => typeof route?.destination !== 'string' ||
@@ -120,15 +126,20 @@ export function isTopology(value: unknown): value is Topology {
     }
   }
 
+  const linkIds = new Set<string>();
   for (const raw of topo.links) {
     if (!raw || typeof raw !== 'object') return false;
     const link = raw as Record<string, unknown>;
     if (typeof link.id !== 'string') return false;
+    if (linkIds.has(link.id)) return false;
+    linkIds.add(link.id);
     const source = link.source as Record<string, unknown> | undefined;
     const target = link.target as Record<string, unknown> | undefined;
     if (!source || !target) return false;
     if (typeof source.deviceId !== 'string' || typeof source.port !== 'string') return false;
     if (typeof target.deviceId !== 'string' || typeof target.port !== 'string') return false;
+    // 悬空端点（引用不存在的设备）会在画布上生成无头连线，并让诊断面板出现幽灵跳
+    if (!deviceIds.has(source.deviceId) || !deviceIds.has(target.deviceId)) return false;
   }
 
   return true;
@@ -140,11 +151,20 @@ function normalizePayload(value: unknown): SharePayload | null {
   const raw = value as Record<string, unknown>;
   if (raw.v !== 1) return null;
   if (!isTopology(raw.topology)) return null;
+  const topology = raw.topology as Topology;
 
   const payload: SharePayload = { v: 1, topology: raw.topology };
   if (typeof raw.name === 'string') payload.name = raw.name;
-  if (typeof raw.srcDeviceId === 'string') payload.srcDeviceId = raw.srcDeviceId;
-  if (typeof raw.dstIp === 'string') payload.dstIp = raw.dstIp;
+  // 源设备：空串表示「画布无源」（导出端允许），非空则必须真实存在于拓扑中，否则导入后会出现悬空源
+  if (typeof raw.srcDeviceId === 'string') {
+    if (raw.srcDeviceId !== '' && !topology.devices.some(device => device.id === raw.srcDeviceId)) return null;
+    payload.srcDeviceId = raw.srcDeviceId;
+  }
+  // 目标 IP：空串合法（清空画布后的导出），非空必须是合法 IPv4
+  if (typeof raw.dstIp === 'string') {
+    if (raw.dstIp !== '' && !isIpv4(raw.dstIp)) return null;
+    payload.dstIp = raw.dstIp;
+  }
   return payload;
 }
 
