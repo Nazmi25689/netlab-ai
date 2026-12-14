@@ -107,15 +107,34 @@ async function stop() {
 
     await teacher.goto(host + '/#demo');
     await teacher.getByText('90 秒评委自动演示').first().waitFor();
+    await shot(teacher, '11-演示-第1步痛点.png');
     await teacher.getByRole('button', { name: '下一步' }).click();
-    await teacher.getByText(/第 2 \/ 6 步/).waitFor();
-    await shot(teacher, '11-90秒自动演示.png');
+    await teacher.getByText(/第 2 \/ 8 步/).waitFor();
+    await shot(teacher, '12-演示-第2步AI出题未调用模型.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 3 \/ 8 步/).waitFor();
+    await shot(teacher, '13-演示-第3步预检发布.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 4 \/ 8 步/).waitFor();
+    await shot(teacher, '14-演示-第4步学生排错.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 5 \/ 8 步/).waitFor();
+    await shot(teacher, '15-演示-第5步断链绕行.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 6 \/ 8 步/).waitFor();
+    await shot(teacher, '16-演示-第6步评分复核.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 7 \/ 8 步/).waitFor();
+    await shot(teacher, '17-演示-第7步学情建议.png');
+    await teacher.getByRole('button', { name: '下一步' }).click();
+    await teacher.getByText(/第 8 \/ 8 步/).waitFor();
+    await shot(teacher, '18-演示-第8步总结.png');
 
     // 桌面重点分辨率（1280×720 与 1920×1080）
     await teacher.setViewportSize({ width: 1280, height: 720 });
-    await teacher.screenshot({ path: path.join(out, '12-教师工作台-1280x720.png') });
+    await teacher.screenshot({ path: path.join(out, '19-教师工作台-1280x720.png') });
     await teacher.setViewportSize({ width: 1920, height: 1080 });
-    await teacher.screenshot({ path: path.join(out, '13-教师工作台-1920x1080.png') });
+    await teacher.screenshot({ path: path.join(out, '20-教师工作台-1920x1080.png') });
 
     console.log('截图已保存到 ' + out);
   } finally {

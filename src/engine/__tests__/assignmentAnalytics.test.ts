@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { assignmentAnalytics, LAB_DIMENSION, SCORE_BANDS } from '../assignmentAnalytics';
 import {
+  gradeSubmission,
   initialTopology,
   publishAssignment,
   reviewSubmission,
@@ -86,7 +87,7 @@ describe('assignmentAnalytics 基于真实提交', () => {
     expect(analytics.advice.every((item) => item.tone !== 'empty')).toBe(true);
   });
 
-  it('无薄弱项且平均分高时给出正向建议', () => {
+  it('无薄弱项且全员提交且平均分高时给出正向建议', () => {
     // 全员满分并全部复核
     let all = publishAssignment(experiment, ['甲', '乙']);
     all = submitWork(all, '甲', work(experiment.base));
@@ -94,10 +95,30 @@ describe('assignmentAnalytics 基于真实提交', () => {
     const okAnalytics = assignmentAnalytics(all);
     expect(okAnalytics.mean).toBe(100);
     expect(okAnalytics.advice.some((item) => item.tone === 'ok')).toBe(true);
+    expect(okAnalytics.advice.some((item) => item.text.includes('已提交学生平均最终分 100.0，掌握良好'))).toBe(true);
     expect(okAnalytics.knowledge[0].rate).toBe(1);
+    // 结论限定在已提交学生，不得出现「全班掌握良好」的绝对表述
+    expect(okAnalytics.advice.every((item) => !item.text.includes('全班掌握良好'))).toBe(true);
   });
 
-  it('薄弱项（通过率 < 60%）产生针对性建议', () => {
+  it('1 人交满分其余未交：有提交率提醒，高均分只能代表已交样本，不得宣称全班掌握良好', () => {
+    let partial = publishAssignment(experiment, ['甲', '乙', '丙', '丁']);
+    partial = submitWork(partial, '甲', work(experiment.base));
+    const partialAnalytics = assignmentAnalytics(partial);
+    expect(partialAnalytics.submitted).toBe(1);
+    expect(partialAnalytics.mean).toBe(100);
+    // 提交率提醒
+    expect(
+      partialAnalytics.advice.some((item) => item.tone === 'warn' && item.text.includes('提交率仅 25%')),
+    ).toBe(true);
+    // 高均分结论必须限定「已提交样本」，且明确不能代表全班
+    expect(
+      partialAnalytics.advice.some((item) => item.tone === 'info' && item.text.includes('不能代表全班')),
+    ).toBe(true);
+    expect(partialAnalytics.advice.every((item) => !item.text.includes('全班掌握良好'))).toBe(true);
+  });
+
+  it('薄弱项（通过率 < 60%）产生针对性建议，并聚合具体失分原因与人次', () => {
     // 三人全部未修复：reach 与回程静态路由通过率 0
     let all = publishAssignment(experiment, ['甲', '乙', '丙']);
     for (const name of ['甲', '乙', '丙']) {
@@ -108,6 +129,16 @@ describe('assignmentAnalytics 基于真实提交', () => {
     expect(weakAnalytics.knowledge[0].level).toBe('weak');
     expect(weakAnalytics.advice.some((item) => item.tone === 'warn' && item.text.includes('通过率仅'))).toBe(true);
     expect(weakAnalytics.advice.some((item) => item.text.includes('平均最终分'))).toBe(true);
+    // 建议必须包含从失分行 detail 聚合出的具体失分原因（带人次），而不是只提知识主题
+    const weakAdvice = weakAnalytics.advice.find((item) => item.tone === 'warn' && item.text.includes('通过率仅'));
+    expect(weakAdvice?.text).toContain('主要失分原因');
+    expect(weakAdvice?.text).toMatch(/人次/);
+    // 失分原因与引擎逐行 detail 一致：三人同一初始故障，reach 项同一原因出现 3 人次
+    const reachDetail = gradeSubmission(experiment, initialTopology(experiment)).rows[0].detail;
+    const reachReason = reachDetail.replace(/^失分原因：/, '').trim();
+    expect(reachReason.length).toBeGreaterThan(0);
+    expect(weakAdvice?.text).toContain(reachReason);
+    expect(weakAdvice?.text).toContain('（3 人次）');
   });
 });
 

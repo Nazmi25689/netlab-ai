@@ -136,7 +136,7 @@ export default function TeacherWorkspace({
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.2.0</span> · 教师工作台
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.2.1</span> · 教师工作台
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
         {data.expiresAt > 0 && (
@@ -345,7 +345,7 @@ export default function TeacherWorkspace({
               {analytics && (
                 <>
                   <p className="text-[11px] text-ink-faint">
-                    统计口径：按 {analytics.submitted} 份最新提交计算（每位学生只计最新一次，重交不重复计入）；成绩分布与平均分使用最终分（教师复核分优先，未复核用引擎判定分）；无人提交时如实显示暂无数据，不做任何推断。
+                    统计口径：按 {analytics.submitted} 份最新提交计算（每位学生只计最新一次，重交不重复计入）；成绩分布与平均分使用最终分（教师复核分优先，未复核用引擎判定分）；知识点通过率按「评分项次数」统计（评分项 × 已交人数），高频错误与失分原因为「人次」，两者口径不同；部分提交时结论只代表已交样本，不代表全班；无人提交时如实显示暂无数据，不做任何推断。
                   </p>
                   <div className="grid gap-3 lg:grid-cols-3">
                     <section className="rounded-lg border border-line bg-surface p-3">
@@ -388,7 +388,7 @@ export default function TeacherWorkspace({
                               {item.level === 'empty' && <Badge tone="muted">暂无数据</Badge>}
                             </div>
                             <div className="mt-1 flex justify-between text-[11px] text-ink-muted">
-                              <span>评分项通过 {item.passed} / {item.total}</span>
+                              <span>评分项通过 {item.passed} / {item.total} 次</span>
                               <span className="font-mono tabular-nums">
                                 {item.rate === null ? '—' : `${Math.round(item.rate * 100)}%`}
                               </span>
@@ -402,7 +402,7 @@ export default function TeacherWorkspace({
                         ))}
                       </div>
                       <p className="mt-2 text-[11px] text-ink-faint">
-                        按本实验类型（{assignment?.experiment.kind ?? '—'}）归入学习画像能力维度；空数据显示「暂无数据」。
+                        按本实验类型（{assignment?.experiment.kind ?? '—'}）归入学习画像能力维度；通过数/总数是「评分项次数」（{assignment?.experiment.checks.length ?? 0} 项 × 已交 {analytics.submitted} 人），不是人数；空数据显示「暂无数据」。
                       </p>
                     </section>
 

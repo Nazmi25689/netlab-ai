@@ -167,7 +167,7 @@ async function noOverflow(page, label) {
     const demo = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     demo.setDefaultTimeout(15000);
     await demo.goto(host + '/#demo');
-    await demo.getByText(/第 1 \/ 6 步/).waitFor();
+    await demo.getByText(/第 1 \/ 8 步/).waitFor();
     await demo.locator('[aria-label="演示拓扑"] .react-flow__node').first().waitFor();
     await demo.waitForTimeout(600);
 
@@ -197,6 +197,14 @@ async function noOverflow(page, label) {
       await demo.waitForTimeout(600);
       await assertNodesInsideCanvas(`演示画布 ${viewport.width}×${viewport.height}`);
     }
+    // 8 阶段推进：第 2 步展示教学目标与免 Key 示例（明确未调用模型），第 3 步展示引擎预检与发布
+    await demo.setViewportSize({ width: 1920, height: 1080 });
+    await demo.getByRole('button', { name: '下一步' }).click();
+    await demo.getByText(/第 2 \/ 8 步/).waitFor();
+    await demo.getByText(/未调用(任何)?模型/).first().waitFor();
+    await demo.getByRole('button', { name: '下一步' }).click();
+    await demo.getByText(/第 3 \/ 8 步/).waitFor();
+    await demo.getByText(/引擎预检/).first().waitFor();
     await demo.close();
 
     // ---------- 离线单文件演示模式 ----------
@@ -215,21 +223,24 @@ async function noOverflow(page, label) {
     await teacher.clock.install();
     await teacher.goto(fileUrl + '#demo');
     await teacher.getByText('90 秒评委自动演示').first().waitFor();
-    await teacher.getByText(/第 1 \/ 6 步/).waitFor();
+    await teacher.getByText(/第 1 \/ 8 步/).waitFor();
     await teacher.getByRole('button', { name: '下一步' }).click();
-    await teacher.getByText(/第 2 \/ 6 步/).waitFor();
+    await teacher.getByText(/第 2 \/ 8 步/).waitFor();
+    await teacher.getByText(/未调用(任何)?模型/).first().waitFor();
     await teacher.getByRole('button', { name: '暂停' }).click();
     await teacher.getByRole('button', { name: '继续' }).click();
-    for (let stage = 3; stage <= 6; stage++) {
-      await teacher.clock.runFor(15000);
-      await teacher.getByText(new RegExp('第 ' + stage + ' / 6 步')).waitFor();
+    // 阶段边界 25/35/55/65/75/85 秒，依次快进到第 3~8 步
+    const jumps = [15000, 10000, 20000, 10000, 10000, 10000];
+    for (let stage = 3; stage <= 8; stage++) {
+      await teacher.clock.runFor(jumps[stage - 3]);
+      await teacher.getByText(new RegExp('第 ' + stage + ' / 8 步')).waitFor();
     }
-    await teacher.clock.runFor(15000);
-    await teacher.getByText(/演示结束。/).waitFor();
+    await teacher.clock.runFor(5000);
+    await teacher.getByText(/演示结束。/).first().waitFor();
     await teacher.getByRole('button', { name: '退出演示' }).click();
     await teacher.getByText('今天想学习什么？').waitFor();
 
-    // 首页三个主入口（V5.2.0）
+    // 首页三个主入口（V5.2.1）
     await teacher.getByRole('button', { name: /教师工作台/ }).click();
     await teacher.getByText('教师工作台').first().waitFor();
 

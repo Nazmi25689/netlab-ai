@@ -1,27 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Pause, Play, SkipForward, XCircle } from 'lucide-react';
+import { Bot, CheckCircle2, Pause, Play, SkipForward, XCircle } from 'lucide-react';
 import LabCanvas from './LabCanvas';
 import { Badge, Evidence, Stat } from './ClassroomShared';
 import {
   assignmentStats,
   cloneTopology,
-  gradeSubmission,
-  initialTopology,
+  precheck,
   publishAssignment,
+  reviewSubmission,
   submitWork,
   type Experiment,
 } from '../engine/classroom';
 import { buildTemplate } from '../engine/labTemplates';
 import { simulatePing } from '../engine/simulator';
+import { assignmentAnalytics } from '../engine/assignmentAnalytics';
+import { AI_PRESET_EXAMPLES, applyAiDraft, parseAiDraft } from '../engine/aiAssist';
+import { LAB_DIFFICULTY_LABEL } from '../engine/classroom';
 
-const STAGE_SECONDS = 15;
+/** 8 个阶段的时间轴（秒）：0/10/25/35/55/65/75/85，90 秒结束 */
+const STAGE_BOUNDS = [0, 10, 25, 35, 55, 65, 75, 85];
+const TOTAL_SECONDS = 90;
 const STAGES = [
-  '教师工作台：选择 OSPF 三角拓扑模板，指定 R2 为故障设备，预检通过。',
-  '教师发布实验，学生收到任务：PC1 与 PC2 必须双向互通，且主链路断开后能绕行。',
-  '学生测试网络：主链路正常时能通；断开 R1↔R3 后备用路径失效。',
-  '学生修复 R2 的 OSPF 配置，重新验收，备用路径恢复。',
-  '学生提交作业，服务端用同一套引擎自动评分：30 分 → 100 分。',
-  '教师查看学生提交、分项得分、批改结果与班级学情分析。',
+  '教学痛点：实验出题靠手写、逐份批改耗时、学情统计口径容易失真。',
+  '教师输入中文教学目标，选用免 Key 预置示例（明确未调用模型）生成结构化方案。',
+  '引擎预检：参考解 100 分、初始故障低分，教师确认后手动发布。',
+  '学生排错：主链路正常，断开 R1↔R3 后备用路径失效。',
+  '学生修复 R2 的 OSPF 配置，发包验证断链绕行恢复。',
+  '学生提交，服务端同一套引擎自动评分，教师复核后生成最终分。',
+  '学情分析：基于已提交样本的分布、知识点薄弱项与针对性建议（口径透明）。',
+  '总结：出题 → 预检发布 → 排错修复 → 评分复核 → 学情建议，全流程闭环。',
 ];
 const ROSTER = ['学生 01', '学生 02', '学生 03', '学生 04'];
 
@@ -32,8 +39,13 @@ export default function DemoTour({ onExit }: Props) {
   const [paused, setPaused] = useState(false);
 
   const demo = useMemo(() => {
-    const experiment: Experiment = { ...buildTemplate('ospf'), demo: true };
-    const initial = initialTopology(experiment);
+    // 与 AI 辅助出题面板相同的预置示例，走同一条解析校验链路（演示数据全部在内存构建）
+    const example = AI_PRESET_EXAMPLES.find((item) => item.id === 'ospf-20min') ?? AI_PRESET_EXAMPLES[0];
+    const parsed = parseAiDraft(example.content, 'preset');
+    const draft = parsed.ok ? parsed.draft : null;
+    const experiment: Experiment = { ...(draft ? applyAiDraft(draft) : buildTemplate('ospf')), demo: true };
+    const report = precheck(experiment);
+    const initial = report.initialTopology;
     const fixed = cloneTopology(initial);
     const r2 = fixed.devices.find((device) => device.id === 'r2');
     if (r2) r2.ospfEnabled = true;
@@ -46,46 +58,58 @@ export default function DemoTour({ onExit }: Props) {
     const normal = simulatePing(initial, 'pc1', '10.0.3.10');
     const cutBefore = simulatePing(withCut(initial), 'pc1', '10.0.3.10');
     const cutAfter = simulatePing(withCut(fixed), 'pc1', '10.0.3.10');
-    const gradeInitial = gradeSubmission(experiment, initial);
-    const gradeFixed = gradeSubmission(experiment, fixed);
     let assignment = publishAssignment(experiment, ROSTER, Date.now());
-    assignment = submitWork(assignment, ROSTER[0], { topology: fixed, note: 'R2 未启用 OSPF，断链后才发现。', log: ['断链复测', '开启 R2 OSPF'] });
+    assignment = submitWork(assignment, ROSTER[0], {
+      topology: fixed,
+      note: 'R2 未启用 OSPF，断链后才发现。',
+      log: ['断链复测', '开启 R2 OSPF'],
+    });
     assignment = submitWork(assignment, ROSTER[1], { topology: initial, note: '还没排查完。', log: ['查看拓扑'] });
+    assignment = reviewSubmission(assignment, ROSTER[0], 95, '操作步骤规范，扣 5 分');
     return {
       experiment,
+      draft,
+      exampleGoal: example.goal,
       initial,
       fixed,
       cutId,
       normal,
       cutBefore,
       cutAfter,
-      gradeInitial,
-      gradeFixed,
+      gradeInitial: report.initial,
+      gradeFixed: report.reference,
+      reportOk: report.ok,
       stats: assignmentStats(assignment),
+      analytics: assignmentAnalytics(assignment),
       assignment,
     };
   }, []);
 
-  const stage = Math.min(5, Math.floor(seconds / STAGE_SECONDS));
-  const finished = seconds >= 90;
+  let stage = 0;
+  for (let index = 0; index < STAGE_BOUNDS.length; index += 1) {
+    if (seconds >= STAGE_BOUNDS[index]) stage = index;
+  }
+  const finished = seconds >= TOTAL_SECONDS;
   const displayed = useMemo(() => {
-    const base = stage >= 3 ? demo.fixed : demo.initial;
-    if (stage < 2 || !demo.cutId) return base;
+    const base = stage >= 4 ? demo.fixed : demo.initial;
+    const cut = stage >= 3 && stage <= 5 && demo.cutId;
+    if (!cut) return base;
     return { ...base, links: base.links.map((link) => (link.id === demo.cutId ? { ...link, disabled: true } : link)) };
   }, [demo, stage]);
 
   useEffect(() => {
     if (paused || finished) return;
-    const timer = setInterval(() => setSeconds((value) => Math.min(90, value + 1)), 1000);
+    const timer = setInterval(() => setSeconds((value) => Math.min(TOTAL_SECONDS, value + 1)), 1000);
     return () => clearInterval(timer);
   }, [paused, finished]);
 
-  const ping = stage < 3 ? demo.cutBefore : demo.cutAfter;
+  const ping = stage >= 4 ? demo.cutAfter : demo.cutBefore;
+  const pingOk = stage >= 6 ? demo.normal.success : ping.success;
 
   return (
     <div className="mx-auto w-full max-w-[1200px] px-3 py-3">
       <header className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2">
-        <strong className="text-sm text-ink">NetLab AI v5.2.0 · 90 秒评委自动演示</strong>
+        <strong className="text-sm text-ink">NetLab AI v5.2.1 · 90 秒评委自动演示</strong>
         <Badge tone="warn">独立演示数据 · 不写入任何真实作业与学习记录</Badge>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button
@@ -99,7 +123,7 @@ export default function DemoTour({ onExit }: Props) {
           <button
             type="button"
             disabled={finished}
-            onClick={() => setSeconds(Math.min(90, (stage + 1) * STAGE_SECONDS))}
+            onClick={() => setSeconds(stage + 1 < STAGE_BOUNDS.length ? STAGE_BOUNDS[stage + 1] : TOTAL_SECONDS)}
             className="flex items-center gap-1 rounded border border-line px-2 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand disabled:opacity-40"
           >
             <SkipForward size={13} />
@@ -118,11 +142,11 @@ export default function DemoTour({ onExit }: Props) {
       <div className="mb-3 rounded-lg border border-line bg-surface p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <strong className="text-xs text-ink">
-            第 {stage + 1} / 6 步 · {Math.round((seconds / 90) * 100)}%
+            第 {stage + 1} / 8 步 · {Math.round((seconds / TOTAL_SECONDS) * 100)}%
           </strong>
-          <span className="font-mono text-xs tabular-nums text-ink-faint">{90 - seconds}s</span>
+          <span className="font-mono text-xs tabular-nums text-ink-faint">{TOTAL_SECONDS - seconds}s</span>
         </div>
-        <progress max={90} value={seconds} className="mt-1 h-1.5 w-full accent-brand" />
+        <progress max={TOTAL_SECONDS} value={seconds} className="mt-1 h-1.5 w-full accent-brand" />
         <p className="mt-2 text-xs text-ink-muted">{STAGES[stage]}</p>
       </div>
 
@@ -131,26 +155,76 @@ export default function DemoTour({ onExit }: Props) {
           <LabCanvas topology={displayed} height="300px" ariaLabel="演示拓扑" />
           <div className="rounded-lg border border-line bg-surface p-3">
             <h2 className="text-sm font-semibold text-ink">
-              {stage === 0 && '教师出题：OSPF 三角拓扑综合实验'}
-              {stage === 1 && '学生收到的任务'}
-              {stage === 2 && '学生测试网络'}
-              {stage === 3 && '学生修复 R2 的 OSPF 配置'}
-              {stage === 4 && '服务端自动评分'}
-              {stage === 5 && '教师批改与学情分析'}
+              {stage === 0 && '教学痛点：出题、批改、学情统计都靠人工'}
+              {stage === 1 && '教师输入教学目标，免 Key 示例出方案（未调用模型）'}
+              {stage === 2 && '引擎预检通过，教师手动发布'}
+              {stage === 3 && '学生排错：断链后备用路径失效'}
+              {stage === 4 && '修复 R2 OSPF，发包验证断链绕行'}
+              {stage === 5 && '自动评分与教师复核'}
+              {stage === 6 && '学情分析与针对性建议'}
+              {stage === 7 && '90 秒演示总结'}
             </h2>
             {stage === 0 && (
               <div className="mt-2 space-y-2 text-xs text-ink-muted">
-                <p>{demo.experiment.brief}</p>
+                <ul className="space-y-1">
+                  <li>· 每次实验要手写拓扑、初始故障与评分项，出题成本高；</li>
+                  <li>· 几十份提交逐份批改耗时长，引擎分与复核分口径容易混淆；</li>
+                  <li>· 学情统计若不区分「人次 / 评分项次数」与「已提交样本」，容易得出「全班掌握良好」的错误结论。</li>
+                </ul>
                 <p>
-                  初始故障：<strong className="text-ink">R2 未启用 OSPF</strong> · 评分项：正常通信 30 / OSPF 配置 30 /
-                  断链绕行 40
+                  接下来用 NetLab AI 的 OSPF 三角拓扑模板引擎，90 秒走完整闭环：教师出题 → 预检发布 → 学生排错修复 →
+                  自动评分与复核 → 学情分析建议。
                 </p>
-                <p className="text-ok-deep">预检通过：参考解 {demo.gradeFixed.score} 分，初始状态 {demo.gradeInitial.score} 分。</p>
               </div>
             )}
             {stage === 1 && (
+              <div className="mt-2 space-y-2">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_260px]">
+                  <div>
+                    <label className="block text-xs text-ink-muted">
+                      中文教学目标
+                      <span className="mt-1 block w-full rounded border border-line bg-white p-2 text-xs text-ink">
+                        {demo.exampleGoal}
+                      </span>
+                    </label>
+                    <p className="mt-1.5 flex items-center gap-1 text-[11px] text-ink-faint">
+                      <Bot size={12} />
+                      本演示未配置任何 API Key，选用免 Key 预置示例，未调用任何模型。
+                    </p>
+                  </div>
+                  <div className="rounded border border-line bg-canvas p-2 text-[11px] text-ink-muted">
+                    <Badge tone="muted">预置示例 · 未调用模型</Badge>
+                    <p className="mt-1.5">
+                      与真实模型返回同构，走同一条解析与引擎预检链路，绝不冒充真实 AI。
+                    </p>
+                  </div>
+                </div>
+                {demo.draft && (
+                  <div className="rounded border border-line p-2 text-xs text-ink-muted">
+                    <p className="font-medium text-ink">{demo.draft.title}</p>
+                    <p className="mt-1">
+                      难度 · {LAB_DIFFICULTY_LABEL[demo.draft.difficulty]} · {demo.draft.minutes} 分钟 · 可提交{' '}
+                      {demo.draft.maxSubmits} 次 · 提示已开启 · 参考答案关闭
+                    </p>
+                    <p className="mt-1">
+                      初始故障：<strong className="text-ink">R2 未启用 OSPF</strong> · 评分项：正常通信 30 / OSPF
+                      协议配置 30 / 断链后备用路径绕行 40
+                    </p>
+                    <p className="mt-1 text-ink-faint">结构化方案被严格约束到 8 套模板、可枚举故障与既有评分规则。</p>
+                  </div>
+                )}
+              </div>
+            )}
+            {stage === 2 && (
               <div className="mt-2 space-y-2 text-xs text-ink-muted">
-                <p>实验已发布到「网络工程 · 1 班（演示数据）」，共 {ROSTER.length} 名学生，每人有独立作答链接。</p>
+                <p className={demo.reportOk ? 'text-ok-deep' : 'text-danger-deep'}>
+                  引擎预检{demo.reportOk ? '通过' : '未通过'}：参考解 {demo.gradeFixed.score} 分，初始故障状态{' '}
+                  {demo.gradeInitial.score} 分（同一套仿真引擎实测，不采信外部分数）。
+                </p>
+                <p>教师核对标题、目标要求、拓扑、故障、分级提示、时长、评分与参考方案，确认「应用到编辑器」后可继续修改。</p>
+                <p>
+                  已发布到「网络工程 · 1 班（演示数据）」，共 {ROSTER.length} 名学生，每人有独立作答链接；发布前必须再次通过引擎预检，由教师手动发布。
+                </p>
                 <ul className="space-y-1">
                   {demo.experiment.checks.map((check) => (
                     <li key={check.label} className="flex justify-between">
@@ -161,14 +235,31 @@ export default function DemoTour({ onExit }: Props) {
                 </ul>
               </div>
             )}
-            {stage >= 2 && stage <= 3 && (
+            {stage === 3 && (
               <div className="mt-2 space-y-2 text-xs">
-                {stage === 2 && (
-                  <p className="flex items-center gap-1 text-ok-deep">
-                    <CheckCircle2 size={14} />
-                    主链路正常：{demo.normal.summary}
-                  </p>
-                )}
+                <p className="flex items-center gap-1 text-ok-deep">
+                  <CheckCircle2 size={14} />
+                  主链路正常：{demo.normal.summary}
+                </p>
+                <p className="flex items-center gap-1 text-danger-deep">
+                  <XCircle size={14} />
+                  断开 R1↔R3 后：{ping.summary}
+                </p>
+                <ol className="space-y-1">
+                  {ping.steps.map((step, index) => (
+                    <li key={index} className="rounded border border-line bg-canvas px-2 py-1 text-[11px] text-ink-muted">
+                      <strong className="text-ink">{step.deviceName}</strong>：{step.humanSummary}
+                    </li>
+                  ))}
+                </ol>
+                <p className="text-ink-faint">
+                  排查提示（分级提示已开启）：备用路径失效的原因是 R2 未启用 OSPF，收敛后无法经 R2 绕行。
+                </p>
+              </div>
+            )}
+            {stage === 4 && (
+              <div className="mt-2 space-y-2 text-xs">
+                <p className="text-ink-muted">学生开启 R2 的 OSPF，重新发包验收（主链路仍断开）：</p>
                 <p className={`flex items-center gap-1 ${ping.success ? 'text-ok-deep' : 'text-danger-deep'}`}>
                   {ping.success ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
                   断开 R1↔R3 后：{ping.summary}
@@ -182,14 +273,20 @@ export default function DemoTour({ onExit }: Props) {
                 </ol>
               </div>
             )}
-            {stage === 4 && (
+            {stage === 5 && (
               <div className="mt-2 space-y-2">
                 <p className="text-xs text-ink-muted">同一套确定性引擎分别给「初始状态」和「修复后」打分：</p>
                 <Evidence result={demo.gradeInitial} title={`提交前 · ${demo.gradeInitial.score} / 100`} />
                 <Evidence result={demo.gradeFixed} title={`修复后 · ${demo.gradeFixed.score} / 100`} />
+                <div className="rounded border border-line p-2 text-xs text-ink-muted">
+                  <p>
+                    <strong className="text-ink">教师复核</strong>：学生 01 引擎判定 100 分 → 复核 95 分（评语：操作步骤规范，扣 5 分）。
+                  </p>
+                  <p className="mt-1 text-ink-faint">最终成绩以复核分为准；未复核的提交按引擎判定分展示，两个口径在统计中分开标注。</p>
+                </div>
               </div>
             )}
-            {stage === 5 && (
+            {stage === 6 && (
               <div className="mt-2 space-y-2">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <Stat label="班级人数" value={demo.stats.roster} />
@@ -198,25 +295,43 @@ export default function DemoTour({ onExit }: Props) {
                   <Stat label="平均分" value={demo.stats.mean?.toFixed(1) ?? '—'} />
                 </div>
                 <div className="rounded border border-line p-2">
-                  <h3 className="text-xs font-semibold text-ink">各项验收通过率</h3>
-                  {demo.stats.itemRates.map((item) => (
-                    <div key={item.label} className="mt-1 flex justify-between text-xs text-ink-muted">
-                      <span>{item.label}</span>
+                  <h3 className="text-xs font-semibold text-ink">知识点掌握（评分项次数口径：3 项 × 已交 2 人）</h3>
+                  {demo.analytics.knowledge.map((item) => (
+                    <div key={item.dimension} className="mt-1 flex justify-between text-xs text-ink-muted">
+                      <span>
+                        {item.label}（{item.topic}）
+                      </span>
                       <span className="font-mono tabular-nums">
-                        {item.passed} / {item.total}
+                        {item.passed} / {item.total} 次
                       </span>
                     </div>
                   ))}
                 </div>
                 <div className="rounded border border-line p-2">
-                  <h3 className="text-xs font-semibold text-ink">高频错误</h3>
-                  {demo.stats.topErrors.map((item) => (
-                    <div key={item.label} className="mt-1 flex justify-between text-xs text-ink-muted">
-                      <span>{item.label}</span>
-                      <span className="font-mono tabular-nums text-danger-deep">{item.count} 人次</span>
-                    </div>
-                  ))}
+                  <h3 className="text-xs font-semibold text-ink">针对性教学建议（仅基于已提交样本）</h3>
+                  <ul className="mt-1 space-y-1 text-[11px] text-ink-muted">
+                    {demo.analytics.advice.slice(0, 3).map((item) => (
+                      <li key={item.text}>· {item.text}</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-[11px] text-ink-faint">
+                    结论只代表已交样本：2 人已交、2 人未交，绝不下「全班掌握良好」的结论。
+                  </p>
                 </div>
+              </div>
+            )}
+            {stage === 7 && (
+              <div className="mt-2 space-y-2 text-xs text-ink-muted">
+                <ol className="space-y-1">
+                  <li>1. 教师输入中文教学目标，AI 辅助出题（免 Key 示例或真实模型，严格约束到 8 套模板）；</li>
+                  <li>2. 引擎预检初始故障与参考解，教师确认后手动发布；</li>
+                  <li>3. 学生排错、发包验证断链绕行后提交；</li>
+                  <li>4. 服务端同一套引擎自动评分，教师复核生成最终分；</li>
+                  <li>5. 学情分析区分人次与评分项次数，只对已提交样本下结论。</li>
+                </ol>
+                <p className={pingOk ? 'text-ok-deep' : 'text-danger-deep'}>
+                  演示结束。全程未写入任何真实作业与学习记录，可点击「退出演示」回到首页继续操作。
+                </p>
               </div>
             )}
           </div>
@@ -239,8 +354,11 @@ export default function DemoTour({ onExit }: Props) {
               引擎实时计算：初始 {demo.gradeInitial.score} 分 → 修复后 {demo.gradeFixed.score} 分。
             </p>
             <div className="mt-2">
-              <Evidence result={stage >= 3 ? demo.gradeFixed : demo.gradeInitial} />
+              <Evidence result={stage >= 4 ? demo.gradeFixed : demo.gradeInitial} />
             </div>
+            <p className="mt-2 text-[11px] text-ink-faint">
+              演示数据全部在内存中构建，与真实教学数据完全隔离。
+            </p>
           </div>
           {finished && (
             <p className="rounded border border-ok/40 bg-ok-soft p-2 text-xs text-ok-deep">

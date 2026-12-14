@@ -186,7 +186,7 @@ export default function AiDraftPanel({ onApply }: Props) {
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-semibold text-ink">{preview.experiment.title}</h3>
                 <Badge tone={preview.draft.source === 'preset' ? 'muted' : 'brand'}>
-                  {preview.draft.source === 'preset' ? '预置示例' : '模型生成'}
+                  {preview.draft.source === 'preset' ? '预置示例 · 未调用模型' : '模型生成 · 需人工核对'}
                 </Badge>
                 <Badge tone="brand">{templateName(preview.draft.templateId)}</Badge>
                 <Badge tone="muted">难度 · {LAB_DIFFICULTY_LABEL[preview.draft.difficulty]}</Badge>

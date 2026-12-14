@@ -126,7 +126,7 @@ export default function StudentHub({ store, onHome, roomKey, onStart }: Props) {
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.2.0</span> · 学生作业
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.2.1</span> · 学生作业
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
       </header>

@@ -14,7 +14,7 @@ const url = require('url').pathToFileURL(require('path').resolve(process.argv[2]
     const home = () => p.locator('.hub-entry').waitFor();
     await p.goto(url);
     await home();
-    // V5.2.0 首页：三个主入口 + 突出的 90 秒演示按钮
+    // V5.2.1 首页：三个主入口 + 突出的 90 秒演示按钮
     assert.equal(await p.locator('.hub-entry button').count(), 3);
     assert.equal(await p.locator('.hub-demo').count(), 1);
     for (const label of ['教师工作台', '学生学习', '自由实验', '90 秒自动演示']) await p.getByText(label, { exact: true }).first().waitFor();

@@ -476,7 +476,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (path === '/api/health' && req.method === 'GET') {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, storage: driver.name, version: '5.2.0' }));
+      res.end(JSON.stringify({ ok: true, storage: driver.name, version: '5.2.1' }));
       return;
     }
     if (path.startsWith('/api/')) {

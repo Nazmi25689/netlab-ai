@@ -50,7 +50,7 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
         <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
           <path d="M20 7 7 31 33 31Z" fill="none" stroke="#2563EB" strokeWidth="4"/>
           <circle cx="20" cy="7" r="6" fill="#10B981"/><circle cx="7" cy="31" r="6" fill="#2563EB"/><circle cx="33" cy="31" r="6" fill="#94A3B8"/>
-        </svg>NetLab AI <small className="text-xs tracking-normal text-brand">v5.2.0</small>
+        </svg>NetLab AI <small className="text-xs tracking-normal text-brand">v5.2.1</small>
       </button>
       <button aria-label="使用帮助" title="使用帮助" onClick={() => go('help')}><CircleHelp/></button>
       <button aria-label="设置" title="设置" onClick={() => go('settings')}><Settings/></button>
@@ -64,7 +64,7 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
       <nav className="hub-entry" aria-label="主入口">
         <button onClick={() => go('teacher')}>
           <Users aria-hidden="true"/>
-          <span><strong>教师工作台</strong><small>建班 · 出题 · 发布 · 批改 · 学情统计</small></span>
+          <span><strong>教师工作台</strong><small>建班 · AI 辅助出题 · 预检发布 · 批改 · 学情统计</small></span>
           <ArrowRight aria-hidden="true"/>
         </button>
         <button onClick={() => go('student')}>
@@ -80,7 +80,7 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
       </nav>
       <button className="hub-demo" onClick={() => go('demo')}>
         <PlayCircle aria-hidden="true"/>
-        <span><strong>90 秒自动演示</strong><small>从出题到学情分析的完整教学流程，无需注册与密钥</small></span>
+        <span><strong>90 秒自动演示</strong><small>教学痛点 · AI 出题 · 预检发布 · 排错 · 评分 · 学情建议，8 步闭环，无需密钥</small></span>
         <ArrowRight aria-hidden="true"/>
       </button>
       {resume && <div className="hub-resume"><button onClick={() => onStart('resume')}>继续实验 · {resume} →</button>

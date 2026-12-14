@@ -203,3 +203,30 @@ node scripts/pack-trae.mjs 生成 7 文件压缩包。解压版 npm start 监听
 过期清理、静态托管）。**部署包**：`npm run pack:trae` 后独立启动 health 返回 `version:"5.2.0"`。
 
 **截图**：docs/v5.1/screenshots/v521rc1/（16 张，含 03b AI 出题预览、03c 设备参数编辑、08b 统计增强）。
+
+### 8.6 V5.2.1 最终打磨测试（2026-12-15，真实执行）
+
+**单测**：357/357 通过（assignmentAnalytics 10 → 11 用例）。
+- 新增「1 人交满分其余未交」：提交率 25% 提醒存在、高均分结论限定「已提交样本」且明确
+  「不能代表全班」、全站建议不含「全班掌握良好」。
+- 新增「薄弱项失分原因聚合」：建议中的失分原因与 `gradeSubmission` 逐行 detail 一致（去前缀
+  「失分原因：」），带「3 人次」计数与「主要失分原因」字样。
+- 原「无薄弱项且高均分」用例补断言：正向建议措辞为「已提交学生平均最终分 … 掌握良好」，
+  不含「全班掌握良好」。
+
+**类型与构建**：`npx tsc --noEmit`、`npm run offline`（build + build:server + 单文件）通过。
+
+**界面冒烟（Playwright + 本机 Edge）**：
+- `home-smoke.cjs`、`campus-smoke.cjs` 全过。
+- `classroom-smoke.cjs`（演示改 8 阶段）：第 2 步断言「未调用（任何）模型」文案、第 3 步断言
+  引擎预检；离线单文件用假时钟按阶段边界（15/10/20/10/10/10/5 秒）快进到第 3~8 步与「演示结束」；
+  统计口径、AI 出题、设备参数、师生全流程与多分辨率回归全过。
+
+**联机**：`npm run test:online` 全过。**部署包**：`npm run pack:trae` 生成
+`NetLab-AI-V5.2.1-TRAE.zip`；独立启动（PORT=8124）health 返回 `version:"5.2.1"`。
+
+**产物与截图**：`node scripts/offline.mjs` 后 `dist/NetLab-AI-v5.html` 与 zip 同时存在；
+截图 docs/v5.1/screenshots/v521/（22 张：首页、03b/03c/08b 新功能、演示 8 阶段、1280×720 与 1920×1080）。
+
+**遗留**：同 8.5（云端重部署数据持久性、服务端超时拦截、系统级 DPI、小屏完整流程未实测，按定位维持）。
+V5.2.1 仅本地提交，未推送未部署未打标签，待用户独立验收。

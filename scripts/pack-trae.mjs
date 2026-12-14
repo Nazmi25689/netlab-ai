@@ -2,7 +2,7 @@
  * 生成 TRAE「我的站点」全栈部署包。
  *
  * 产物：dist-ssr/trae/（package.json、server.js、app.js、dist/index.html、dist/assets/*）
- *       以及根目录 NetLab-AI-V5.2.0-TRAE.zip（同一份内容，方便上传）。
+ *       以及根目录 NetLab-AI-V5.2.1-TRAE.zip（同一份内容，方便上传）。
  * 不包含 .netlab-data、node_modules、环境变量或任何真实学生数据。
  * 用法：npm run pack:trae
  */
@@ -32,7 +32,7 @@ await writeFile(
       name: 'netlab-ai-teacher',
       private: true,
       type: 'module',
-      version: '5.2.0',
+      version: '5.2.1',
       engines: { node: '>=18' },
       scripts: { start: 'node server.js' },
     },
@@ -43,7 +43,7 @@ await writeFile(
 await writeFile(
   join(out, 'README.txt'),
   [
-    'NetLab AI V5.2.0 · TRAE 全栈部署包',
+    'NetLab AI V5.2.1 · TRAE 全栈部署包',
     '',
     '启动：npm start（无需 npm install，依赖已打包进 app.js）',
     '端口：平台提供的 PORT 环境变量，默认 5181；监听 0.0.0.0',
@@ -134,7 +134,7 @@ end.writeUInt16LE(files.length, 10);
 end.writeUInt32LE(centralBuffer.length, 12);
 end.writeUInt32LE(offset, 16);
 end.writeUInt16LE(0, 20);
-const zipPath = resolve('NetLab-AI-V5.2.0-TRAE.zip');
+const zipPath = resolve('NetLab-AI-V5.2.1-TRAE.zip');
 await writeFile(zipPath, Buffer.concat([...chunks, centralBuffer, end]));
 
 console.log('部署包目录：' + resolve(out));

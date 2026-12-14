@@ -4,6 +4,8 @@
  * 口径说明（界面必须如实展示）：
  * - 分母 = 已提交学生人数；每位学生只计最新一次提交（仓库层保证每人至多一条最新记录）。
  * - 分布与平均分使用最终分（教师复核分优先，未复核使用引擎判定分），两者在界面中区分展示。
+ * - knowledge.passed/total 是「评分项次数」= 评分项数 × 已交人数，不是人数；失分原因聚合为失分「人次」。
+ * - 部分提交且高均分时只能说「已提交样本掌握良好」，不能下「全班掌握良好」的结论。
  * - 空数据（无人提交）时统计为 0 / 空，建议区明确提示「暂无数据」，绝不生成虚构结论。
  */
 import {
@@ -83,6 +85,20 @@ function bandOf(score: number): number {
   return 4;
 }
 
+/** 汇总某一评分项上所有失分行（!ok）的具体失分原因，按失分人次降序 */
+function failureReasons(submissions: Submission[], index: number): { text: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const item of submissions) {
+    const row = item.auto.rows[index];
+    if (!row || row.ok) continue;
+    const text = row.detail.replace(/^失分原因：/, '').trim() || '验收未通过';
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([text, count]) => ({ text, count }))
+    .sort((a, b) => b.count - a.count);
+}
+
 /** 最新提交（每人一条）去重口径说明 + 空数据兜底 */
 export function assignmentAnalytics(a: Assignment): AssignmentAnalytics {
   const submissions: Submission[] = a.submissions;
@@ -148,25 +164,38 @@ export function assignmentAnalytics(a: Assignment): AssignmentAnalytics {
   const weakItems = a.experiment.checks
     .map((check, index) => {
       const ok = submissions.filter((item) => item.auto.rows[index]?.ok).length;
-      return { label: check.label, passed: ok, total: submitted, rate: ok / submitted };
+      return { index, label: check.label, passed: ok, total: submitted, rate: ok / submitted };
     })
     .filter((item) => item.rate < 0.6)
     .sort((x, y) => x.rate - y.rate)
     .slice(0, 3);
   for (const item of weakItems) {
+    const reasons = failureReasons(submissions, item.index).slice(0, 2);
+    const reasonText = reasons.map((reason) => `${reason.text}（${reason.count} 人次）`).join('；');
     advice.push({
       tone: 'warn',
-      text: `「${item.label}」通过率仅 ${Math.round(item.rate * 100)}%（${item.passed}/${item.total} 人），建议课堂重点讲解${meta.topic}并安排针对性练习。`,
+      text:
+        `「${item.label}」通过率仅 ${Math.round(item.rate * 100)}%（${item.passed}/${item.total} 人），失分 ${item.total - item.passed} 人次。` +
+        (reasonText
+          ? `主要失分原因：${reasonText}。建议课堂针对该原因演示对应配置步骤，让学生对照自查修正。`
+          : `建议课堂重点讲解${meta.topic}并安排针对性练习。`),
     });
   }
   if (mean !== null && mean < 60) {
     advice.push({
       tone: 'warn',
-      text: `平均最终分仅 ${mean.toFixed(1)}，整体掌握不足，建议复习${meta.topic}相关基础后重做实验。`,
+      text: `已提交样本平均最终分仅 ${mean.toFixed(1)}，整体掌握不足，建议复习${meta.topic}相关基础后重做实验。`,
     });
   }
   if (mean !== null && mean >= 85 && weakItems.length === 0) {
-    advice.push({ tone: 'ok', text: `平均最终分 ${mean.toFixed(1)}，全班掌握良好，可以进入下一知识点。` });
+    // 部分提交时高均分只代表已交样本，不得下「全班掌握良好」的结论
+    const coversClass = submitRate >= 0.8;
+    advice.push({
+      tone: coversClass ? 'ok' : 'info',
+      text: coversClass
+        ? `已提交学生平均最终分 ${mean.toFixed(1)}，掌握良好，可以进入下一知识点。`
+        : `已提交样本平均最终分 ${mean.toFixed(1)}，掌握良好；但提交率仅 ${Math.round(submitRate * 100)}%，该结论仅代表已交样本，不能代表全班。`,
+    });
   }
   const pending = submissions.filter((item) => !item.review).length;
   if (pending > 0) {
