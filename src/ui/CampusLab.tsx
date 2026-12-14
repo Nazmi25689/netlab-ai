@@ -55,7 +55,7 @@ const maxInputLength = 512 * 1024;
 function fault(config: Table) {
   return { ...config, R3: config.R3.replace(' ip nat outside\n', '') };
 }
-export function CampusLab({ close }: { close: () => void }) {
+export function CampusLab({ close, backText = '返回画布' }: { close: () => void; backText?: string }) {
   const [tab, T] = useState(0),
     [d, D] = useState('R3'),
     [pc, P] = useState(0);
@@ -133,10 +133,10 @@ export function CampusLab({ close }: { close: () => void }) {
       <header>
         <div>
           <Network size={23} />
-          NetLab AI <small>v4.0</small>
+          NetLab AI <small>v5.0</small>
           <button onClick={close}>
             <ArrowLeft size={15} />
-            返回画布
+            {backText}
           </button>
         </div>
       </header>

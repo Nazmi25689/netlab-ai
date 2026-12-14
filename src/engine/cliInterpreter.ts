@@ -203,7 +203,7 @@ function findLink(topology: Topology, deviceId: string, port: string) {
 // ------------------------------------------------------------------
 
 function huaweiRoutingTable(topology: Topology, device: Device): string[] {
-  const rows = inspectRoutingTable(topology, device.id);
+  const rows = inspectRoutingTable(topology, device.id).filter(row => !row.standby);
   const lines = [
     'Routing Tables: Public',
     `        Destinations : ${rows.length}        Routes : ${rows.length}`,
@@ -224,7 +224,7 @@ function huaweiRoutingTable(topology: Topology, device: Device): string[] {
 }
 
 function ciscoRoutingTable(topology: Topology, device: Device): string[] {
-  const rows = inspectRoutingTable(topology, device.id);
+  const rows = inspectRoutingTable(topology, device.id).filter(row => !row.standby);
   const defaultRoute = rows.find((row) => row.destination === '0.0.0.0/0');
   const lines = ['Codes: C - connected, S - static, O - OSPF'];
   lines.push(

@@ -1,0 +1,99 @@
+import { ArrowLeft, ArrowRight, CircleHelp, GraduationCap, Monitor, Router, Settings, Sparkles } from 'lucide-react';
+import { SCENARIO_PRESETS, type ScenarioPreset } from '../scenarios/presets';
+import { VendorPractice } from './VendorPractice';
+import './home.css';
+
+const cards = [
+  ['courses', '课程学习', '从零开始'],
+  ['free', '自由实验', '自主搭建'],
+  ['vendors', '厂商实训', '配置练习'],
+  ['challenge', '故障挑战', '独立排错'],
+  ['ai', 'AI 实验室', '辅助设计'],
+  ['profile', '学习中心', '错题复习'],
+] as const;
+const prompts: Record<string, string> = {
+  'teach-same-cross': '对比同网段和跨网段通信，找出哪一次需要网关。',
+  'teach-vlan-trunk': '观察交换机之间的帧在哪一跳带上 VLAN 标签。',
+  'teach-rs': '观察 R1 如何用一个物理接口转发两个 VLAN 的数据。',
+  'teach-ospf': '断开 R1 与 R3 之间的链路，再发包看看路径如何变化。',
+};
+const pages: Record<string, string> = {
+  courses: '课程学习', vendors: '厂商实训', challenge: '故障挑战',
+  huawei: '华为 VRP · 静态路由', cisco: '思科 IOS · 静态路由',
+  help: '快速上手', settings: '实验设置',
+};
+export const go = (page: string) => { location.hash = page; };
+export function currentPage() {
+  const hash = location.hash.slice(1);
+  return hash.startsWith('topo=') ? 'canvas' : hash || 'home';
+}
+type Props = {
+  page: string;
+  resume?: string;
+  onStart: (action: 'free' | 'ai' | 'profile' | 'resume' | 'exam' | 'tour' | 'blank') => void;
+  onSelect: (preset: ScenarioPreset) => void;
+  speed: number;
+  changeSpeed: (ms: number) => void;
+};
+function Row({ title, text, open }: { title: string; text: string; open: () => void }) {
+  return <button className="hub-row" onClick={open}><span><strong>{title}</strong><small>{text}</small></span><ArrowRight/></button>;
+}
+
+export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpeed }: Props) {
+  const practice = page === 'huawei' || page === 'cisco';
+  const home = !Object.hasOwn(pages, page);
+  return <div className="hub">
+    <header>
+      <button className="hub-logo" onClick={() => go('home')} aria-label="NetLab AI 首页">
+        <svg width="38" height="38" viewBox="0 0 40 40" fill="#1474fa" aria-hidden="true">
+          <path d="M20 7 7 31 33 31Z" fill="none" stroke="#489aff" strokeWidth="4"/>
+          <circle cx="20" cy="7" r="6"/><circle cx="7" cy="31" r="6"/><circle cx="33" cy="31" r="6"/>
+        </svg>NetLab AI <small className="text-xs tracking-normal text-blue-600">v5.0</small>
+      </button>
+      <button aria-label="使用帮助" title="使用帮助" onClick={() => go('help')}><CircleHelp/></button>
+      <button aria-label="设置" title="设置" onClick={() => go('settings')}><Settings/></button>
+      <button aria-label="我的错题画像" title="我的错题画像" onClick={() => onStart('profile')}><GraduationCap/></button>
+    </header>
+    {home ? <main className="hub-main">
+      <Router className="hub-router" aria-hidden="true"/><Monitor className="hub-monitor" aria-hidden="true"/>
+      <h1>今天想学习什么？<Sparkles aria-hidden="true"/></h1>
+      <nav className="hub-grid" aria-label="学习入口">
+        {cards.map(([id, title, subtitle]) => <button key={id} onClick={() =>
+          id === 'ai' || id === 'profile' || id === 'free' ? onStart(id) : go(id)}>
+          <i aria-hidden="true"/>
+          <span><strong>{title}</strong><small>{subtitle}</small></span>
+          <ArrowRight/>
+        </button>)}
+      </nav>
+      {resume && <div className="hub-resume"><button onClick={() => onStart('resume')}>继续实验 · {resume} →</button>
+        <button onClick={() => onStart('blank')}>新建空白画布</button></div>}
+    </main> : <main className="hub-detail">
+      <button className="hub-back" onClick={() => go(practice ? 'vendors' : 'home')}><ArrowLeft size={18}/>{practice ? '返回厂商实训' : '返回首页'}</button>
+      <h1>{pages[page]}</h1>
+      {page === 'vendors' && <>
+        <p>先在内置终端练习，再到对应模拟器验证。这里不会连接外部软件。</p>
+        <Row title="华为 eNSP · VRP 命令练习" text="在 R2 上查看路由表，补全回程静态路由。" open={() => go('huawei')}/>
+        <Row title="思科 Packet Tracer · IOS 命令练习" text="用思科命令完成同一任务，对比两种写法。" open={() => go('cisco')}/>
+        <Row title="思科 · 校园网综合实训" text="配置练习、思科排错、连线与导出、全网验收。" open={() => go('campus-practice')}/>
+      </>}
+      {practice && <VendorPractice key={page} initial={page}/>}
+      {page === 'challenge' && <Row title="盲排考场" text="随机注入一处故障，独立修复后提交验通。可按需查看分级提示。" open={() => onStart('exam')}/>}
+      {page === 'courses' && <p>选择实验，点「发包诊断」，播放结束后打开「数据包对比」逐跳观察。</p>}
+      {(page === 'courses' || page === 'challenge') && SCENARIO_PRESETS.filter(p => p.category === (page === 'courses' ? 'teaching' : 'troubleshoot')).map(p =>
+        <Row key={p.id} title={p.name} text={prompts[p.id] ?? p.brief[0]} open={() => onSelect(p)}/>)}
+      {page === 'help' && <>
+        <Row title="60 秒体验" text="在画布上自动演示发包、排错与报告。演示会切换当前场景。" open={() => onStart('tour')}/>
+        <Row title="第一次做实验" text="从网关实验开始，点击设备查看接口与路由，再发包观察路径。" open={() => go('courses')}/>
+        <p>自由实验可以添加设备，拖动端口连线，输入目标 IP 后发包。点「自由实验」继续上次自主搭建的画布。</p>
+        <p>画布草稿保存在当前浏览器，最近一次实验和自由画布分别保留一份。重要拓扑请通过「导出 / 报告」保存 JSON。考场、自动演示和厂商终端不保存草稿。</p>
+      </>}
+      {page === 'settings' && <div className="hub-settings">
+        <label>逐跳播放速度　<select value={speed} onChange={e => changeSpeed(Number(e.target.value))}>
+          <option value={1200}>课堂慢放 · 1.2 秒 / 跳</option><option value={600}>标准 · 0.6 秒 / 跳</option><option value={250}>快速 · 0.25 秒 / 跳</option>
+        </select></label>
+        <p>本次打开期间生效。60 秒体验使用标准速度。</p>
+        <Row title="AI 实验室" text="进入后展开「高级」配置视觉模型，内置样例无需密钥。" open={() => onStart('ai')}/>
+      </div>}
+    </main>}
+  </div>;
+}

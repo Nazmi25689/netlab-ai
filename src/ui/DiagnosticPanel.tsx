@@ -1,3 +1,4 @@
+import { PacketWalk } from './PacketWalk';
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, Zap, ChevronDown, ChevronRight } from 'lucide-react';
 import type { PacketSnapshot, PingResult, TraceStep, VlanAction } from '../engine/types';
@@ -229,6 +230,7 @@ export default function DiagnosticPanel({ result, natChecks, playingIndex, concl
         </div>
       )}
 
+      {conclusionRevealed && !examMode && result.steps.length > 0 && <PacketWalk steps={result.steps} />}
       {/* 跳列表：播放中只渲染已播跳次（index <= playingIndex），揭晓后展示全部，做到真正逐跳揭晓 */}
       <div ref={traceRef} className="min-h-[80px] flex-1 space-y-1.5 overflow-y-auto px-2 pb-3">
         {result.steps.map((step, index) => {

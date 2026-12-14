@@ -1,7 +1,7 @@
 {
   "name": "netlab-ai",
   "private": true,
-  "version": "0.1.0",
+  "version": "5.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "preview:offline": "npm run offline",
+    "test:preview": "node scripts/home-smoke.cjs && node scripts/campus-smoke.cjs",
     "offline": "npm run build && node scripts/offline.mjs",
     "test:campus": "node scripts/campus-smoke.cjs"
   },

@@ -175,6 +175,8 @@ export interface PacketSnapshot {
 
 /** 实时路由表（RIB）的一行：设备当前生效的路由表项 */
 export interface RouteTableRow {
+  /** 同前缀存在更优先的路由，本条没有用于转发。 */
+  standby?: boolean;
   protocol: 'connected' | 'static' | 'ospf';
   /** 协议缩写徽章：C 直连 / S 静态 / O OSPF */
   code: 'C' | 'S' | 'O';

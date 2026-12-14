@@ -8,9 +8,9 @@ const { chromium } = require('playwright-core'),
     p.setDefaultTimeout(4500);
     const errors = [];
     p.on('pageerror', (e) => errors.push(e.message));
-    const url = require('url').pathToFileURL(require('path').resolve('dist/NetLab-AI-v4.html')).href;
+    const url = require('url').pathToFileURL(require('path').resolve(process.argv[2] || 'dist', 'NetLab-AI-v5.html')).href;
     await p.context().setOffline(true);
-    await p.goto(url);
+    await p.goto(url + '#canvas');
     await p.getByText('⑩ 思科实训', { exact: true }).waitFor();
     const lab = p.locator('.campus');
     const go = async (hash) =>

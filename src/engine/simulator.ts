@@ -508,8 +508,16 @@ export function inspectRoutingTable(topology: Topology, deviceId: string): Route
   const device = ctx.deviceMap.get(deviceId);
   if (!device) return [];
 
-  return getRoutingTable(ctx, device)
+  const entries = getRoutingTable(ctx, device);
+  // 同前缀按转发查表使用的内部开销排序，等价时保留第一条。
+  const preferred = new Map<string, RoutingEntry>();
+  for (const entry of entries) {
+    const best = preferred.get(entry.destination);
+    if (!best || entry.metric < best.metric) preferred.set(entry.destination, entry);
+  }
+  return entries
     .map((entry) => ({
+      standby: preferred.get(entry.destination) !== entry,
       protocol: entry.source,
       code: ROUTE_CODE[entry.source],
       destination: entry.destination,

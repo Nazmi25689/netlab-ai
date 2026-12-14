@@ -1,3 +1,7 @@
+import { CourseCheck } from './ui/CourseCheck';
+import { currentPage, go, LearningHome } from './ui/LearningHome';
+import { readDraft, useCanvasDraft } from './ui/useCanvasDraft';
+import { House, Undo2, Redo2 } from 'lucide-react';
 import { CampusLab } from './ui/CampusLab';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -98,8 +102,12 @@ const TOUR_STEPS: TourStep[] = [
 ];
 
 export default function App() {
-  const [lab, setLab] = useState(location.hash === '#campus');
-  const [topology, setTopology] = useState<Topology>(DEFAULT_PRESET.topology);
+  const [page, setPage] = useState(currentPage);
+  const [speed, setSpeed] = useState(600);
+  const [lab, setLab] = useState(false);
+  const [initial] = useState(() => readDraft());
+  const [topology, setTopology] = useState<Topology>(initial?.topology ?? DEFAULT_PRESET.topology);
+  const [demoCanvas, setDemoCanvas] = useState(false);
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [result, setResult] = useState<PingResult | null>(null);
@@ -119,10 +127,10 @@ export default function App() {
   // 最近一次诊断实际使用的源设备 / 目标 IP 与是否命中关卡验收（报告「已通关」判定的唯一依据）
   const [lastDiagnosis, setLastDiagnosis] = useState<{ srcDeviceId: string; dstIp: string; cleared: boolean } | null>(null);
   // 当前诊断的源目（自由选点 Ping）
-  const [srcDeviceId, setSrcDeviceId] = useState<string>(DEFAULT_PRESET.srcDeviceId);
-  const [dstIp, setDstIp] = useState<string>(DEFAULT_PRESET.dstIp);
+  const [srcDeviceId, setSrcDeviceId] = useState<string>(initial?.srcDeviceId ?? DEFAULT_PRESET.srcDeviceId);
+  const [dstIp, setDstIp] = useState<string>(initial?.dstIp ?? DEFAULT_PRESET.dstIp);
   // 当前选中场景
-  const [activeScenarioId, setActiveScenarioId] = useState<string>(DEFAULT_PRESET.id);
+  const [activeScenarioId, setActiveScenarioId] = useState<string>(initial?.name ?? DEFAULT_PRESET.id);
   // 30 秒体验导览
   const [tourActive, setTourActive] = useState(false);
   const [tourIdx, setTourIdx] = useState(-1);
@@ -155,6 +163,10 @@ export default function App() {
   examRef.current = examSession.exam;
   const exam = examSession.exam;
   const examOn = exam !== null;
+  const canvas = useCanvasDraft(
+    { v: 1, name: activeScenarioId, topology, srcDeviceId, dstIp },
+    page === 'canvas' && !examOn && !tourActive && !demoCanvas && !location.hash.startsWith('#topo='),
+  );
   const topologyRef = useRef<Topology>(topology);
   topologyRef.current = topology;
   // 诊断动画定时器（runDiagnosis 专属）
@@ -236,7 +248,7 @@ export default function App() {
   }, [clearDiagTimers]);
 
   const hashLoadTokenRef = useRef(0);
-  const customBaseRef = useRef<SharePayload | null>(null);
+  const customBaseRef = useRef<SharePayload | null>(initial?.name === 'custom' ? initial : null);
 
   // 监听视口宽度，驱动窄屏响应式布局
   useEffect(() => {
@@ -273,6 +285,7 @@ export default function App() {
 
   const beginTopologyEdit = useCallback(() => {
     takeOver();
+    setDemoCanvas(false);
     clearDiagnosisView();
     if (!examSessionRef.current.passedRecorded) setExamGrade(null);
   }, [takeOver, clearDiagnosisView]);
@@ -375,12 +388,13 @@ export default function App() {
       const mistake = diagnosisMistakeOf(r, scenarioIdAtStart !== 'custom' ? scenarioIdAtStart : undefined);
       if (mistake && !examRef.current && !tourActiveRef.current) recordMistake(mistake);
 
+      const interval = tourActiveRef.current ? 600 : speed;
       // 逐跳播放动画
       r.steps.forEach((_step, idx) => {
         const t = window.setTimeout(() => {
           setPlayingIndex(idx);
           setAnim(computeStateUpTo(r.steps, idx, topo));
-        }, 600 * (idx + 1));
+        }, interval * (idx + 1));
         diagTimersRef.current.push(t);
       });
 
@@ -402,10 +416,10 @@ export default function App() {
         });
         // 报告「已通关」判定与徽章一致：把本次诊断的源目与验收结果记下来，供报告引用
         setLastDiagnosis({ srcDeviceId: src, dstIp: dst, cleared });
-      }, 600 * (r.steps.length + 1));
+      }, interval * (r.steps.length + 1));
       diagTimersRef.current.push(endT);
     },
-    [clearDiagTimers, isMobile],
+    [clearDiagTimers, isMobile, speed],
   );
 
   // 一键修复并重测
@@ -423,7 +437,9 @@ export default function App() {
 
   // 切换到某个预设场景（自动填入预设源目；重置时自动恢复所有被断开的链路）
   // 整张拓扑被替换 → 原考题作废
-  const applyScenario = (preset: ScenarioPreset) => {
+  const applyScenario = (preset: ScenarioPreset, demo = false) => {
+    setDemoCanvas(demo);
+    canvas.clear();
     endExamForTopologyReplace();
     hashLoadTokenRef.current += 1;
     setShareNotice(null);
@@ -613,10 +629,10 @@ export default function App() {
 
   // 考试计时器：过关后停表
   useEffect(() => {
-    if (!examOn || examGrade?.passed) return undefined;
+    if (page !== 'canvas' || !examOn || examGrade?.passed) return undefined;
     const timer = window.setInterval(() => setExamElapsed((seconds) => seconds + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [examOn, examGrade?.passed]);
+  }, [examOn, examGrade?.passed, page]);
 
   const startExam = useCallback(
     (count: 1 | 2) => {
@@ -693,6 +709,8 @@ export default function App() {
     takeOver();
     endExamForTopologyReplace();
     hashLoadTokenRef.current += 1;
+    canvas.clear();
+    setDemoCanvas(false);
     customBaseRef.current = payload;
     fitScenarioRef.current = true;
     clearDiagnosisView();
@@ -714,16 +732,26 @@ export default function App() {
   const handleLoadTopology = (topology: Topology, srcDeviceId: string, dstIp: string) =>
     loadCustomTopology({ v: 1, topology, srcDeviceId, dstIp });
 
+  const navigation = useRef({ takeOver, loadCustomTopology });
+  navigation.current = { takeOver, loadCustomTopology };
   useEffect(() => {
     const loadHash = async () => {
       const token = ++hashLoadTokenRef.current;
       const hash = window.location.hash;
-      setLab(hash === '#campus');
-      if (hash === '#campus') takeOver();
+      const next = currentPage();
+      setPage(next);
+      setLab(false);
+      if (next !== 'canvas') {
+        navigation.current.takeOver();
+        setShowCli(false);
+        setShowDefense(false);
+        setShowAiLab(false);
+        setShowProfile(false);
+      }
       if (!hash.startsWith('#topo=')) return;
       const payload = await decodeTopologyFromHash(hash);
       if (token !== hashLoadTokenRef.current) return;
-      if (payload) loadCustomTopology(payload, '已从分享链接加载拓扑');
+      if (payload) navigation.current.loadCustomTopology(payload, '已从分享链接加载拓扑');
       else setShareNotice('分享链接无效，请检查拓扑数据。');
     };
     void loadHash();
@@ -732,7 +760,7 @@ export default function App() {
       window.removeEventListener('hashchange', loadHash);
       hashLoadTokenRef.current += 1;
     };
-  }, [loadCustomTopology, takeOver]);
+  }, []);
 
   // 阶梯提示：每看一条扣 10 分，并计入错题画像的「盲排求助」；通过后不再可看（首次成绩已成定局）
   const handleRevealHint = useCallback(() => {
@@ -881,7 +909,7 @@ export default function App() {
     setShareNotice(null);
     setTourHighlightIssueId(undefined);
     const preset = DEFAULT_PRESET;
-    applyScenario(preset);
+    applyScenario(preset, true);
     tourActiveRef.current = true;
     setTourActive(true);
     setTourIdx(0);
@@ -912,7 +940,7 @@ export default function App() {
     later(() => {
       setTourIdx(2);
       const ospf = SCENARIO_PRESETS.find((p) => p.id === 'teach-ospf') ?? DEFAULT_PRESET;
-      applyScenario(ospf);
+      applyScenario(ospf, true);
       const cutTopo: Topology = {
         ...ospf.topology,
         links: ospf.topology.links.map((link) => (isR1R3Link(link) ? { ...link, disabled: true } : link)),
@@ -989,17 +1017,89 @@ export default function App() {
 
   const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
 
+  function openCanvas() {
+    setMobilePanel(null);
+    go('canvas');
+  }
+  function moveHistory(delta: 1 | -1) {
+    const saved = canvas.step(delta);
+    if (!saved) return;
+    beginTopologyEdit();
+    setSelectedDeviceId(null);
+    setPendingCli(null);
+    setTopology(saved.topology);
+    setSrcDeviceId(saved.srcDeviceId ?? '');
+    setDstIp(saved.dstIp ?? '');
+  }
+
+  const overlays = <>
+    {showAiLab && <AiLabModal
+      onClose={() => { setShowAiLab(false); setAiLabAutoRun(false); }}
+      onLoadTopology={(...args) => { handleLoadTopology(...args); if (page !== 'canvas') openCanvas(); }}
+      autoRunOnOpen={aiLabAutoRun} initialTab={aiLabTab} initialChallengeId={aiLabChallengeId}
+      onHunterAnswer={handleHunterAnswer} />}
+    {showProfile && <LearningProfileModal onClose={() => setShowProfile(false)}
+      onRetry={mistake => {
+        handleRetryMistake(mistake);
+        if (!mistake.challengeId && page !== 'canvas') openCanvas();
+      }} />}
+  </>;
+
+  if (page === 'campus' || page === 'campus-practice') {
+    const fromLibrary = page === 'campus-practice';
+    return <CampusLab backText={fromLibrary ? '返回厂商实训' : '返回画布'}
+      close={() => go(fromLibrary ? 'vendors' : 'canvas')} />;
+  }
+  if (page !== 'canvas') {
+    const draft = canvas.draft;
+    const preset = SCENARIO_PRESETS.find(p => p.id === draft?.name);
+    return <>
+      <LearningHome page={page} speed={speed} changeSpeed={setSpeed}
+        resume={examOn ? '盲排考场' : draft ? preset?.name ?? '自由画布' : undefined}
+        onSelect={p => { applyScenario(p); openCanvas(); }}
+        onStart={action => {
+          if (action === 'profile') { setShowProfile(true); return; }
+          if (action === 'ai') {
+            setAiLabAutoRun(false);
+            setAiLabTab('verify');
+            setAiLabChallengeId(undefined);
+            setShowAiLab(true);
+            return;
+          }
+          openCanvas();
+          if (action === 'tour') { startTour(); return; }
+          if (action === 'exam') {
+            if (!examOn) startExam(examCount);
+            if (isMobile) setMobilePanel('left');
+            return;
+          }
+          if (action === 'resume' && examOn) {
+            if (isMobile) setMobilePanel('left');
+            return;
+          }
+          const saved = action === 'free' ? canvas.freeDraft : draft;
+          if (action !== 'blank' && saved) {
+            if (saved.topology !== topology || examOn || demoCanvas) {
+              loadCustomTopology(saved);
+              if (saved.name && saved.name !== 'custom') setActiveScenarioId(saved.name);
+            }
+          } else {
+            loadCustomTopology({ v: 1, topology: { devices: [], links: [] } });
+            if (isMobile) setMobilePanel('left');
+          }
+        }} />
+      {overlays}
+    </>;
+  }
   return (
     <div className="flex h-screen flex-col bg-canvas text-ink">
       {/* 顶部栏 */}
       <header className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-surface px-3 py-2 shadow-xs">
         <div className="flex items-center gap-2 shrink-0">
-          <div className="flex h-6 w-6 items-center justify-center rounded bg-brand text-white">
-            <Network size={14} />
-          </div>
-          <span className="text-sm font-semibold whitespace-nowrap">NetLab AI · 拓扑诊所</span>
+          <button className="flex items-center gap-1 rounded bg-brand px-2 py-1 text-xs text-white" onClick={() => { takeOver(); go('home'); }}><House size={14}/>首页</button>
+          <span className="text-sm font-semibold whitespace-nowrap">NetLab AI</span>
           <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
-            v4.0
+            v5.0
           </span>
         </div>
 
@@ -1030,12 +1130,11 @@ export default function App() {
         </select>
 
         <button className="rounded bg-blue-600 px-2 py-1 text-xs text-white" onClick={() => { takeOver(); setLab(true); }}>⑩ 思科实训</button>
-        {lab && (
-          <CampusLab close={() => {
-            setLab(false);
-            if (location.hash === '#campus') history.replaceState(null, '', location.pathname + location.search);
-          }} />
-        )}
+        {lab && <CampusLab close={() => setLab(false)} />}
+        <button aria-label="撤销" title="撤销" disabled={!canvas.canUndo} className="p-1 disabled:opacity-30" onClick={() => moveHistory(-1)}><Undo2 size={16}/></button>
+        <button aria-label="重做" title="重做" disabled={!canvas.canRedo} className="p-1 disabled:opacity-30" onClick={() => moveHistory(1)}><Redo2 size={16}/></button>
+        {demoCanvas && !tourActive && <button className="text-xs text-brand" onClick={() => setDemoCanvas(false)}>保存演示画布</button>}
+        {canvas.warning && <span className="text-xs text-danger">仅当前页保留，请导出 JSON</span>}
         {/* 通关徽章 */}
         {cleared && (
           <span className="flex items-center gap-1 rounded-full bg-ok-soft px-2 py-0.5 text-[10px] font-semibold text-ok-deep shrink-0">
@@ -1153,7 +1252,7 @@ export default function App() {
         )}
 
         {/* 左侧栏 */}
-        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 border-r p-3'}`}>
+        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col [&>div]:shrink-0' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 overflow-y-auto border-r p-3'}`}>
           <div>
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">添加设备</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -1350,6 +1449,8 @@ export default function App() {
                 当前为 AI 建网验真或手动搭建的自定义拓扑，可点击「▶ 发包诊断」或「导出 / 报告」测试。
               </p>
             )}
+            {!examOn && activePreset?.category === 'teaching' &&
+              <CourseCheck key={activePreset.id} id={activePreset.id} tested={conclusionRevealed && !!result && !result.invalidInput}/>}
           </div>
         </aside>
 
@@ -1376,6 +1477,11 @@ export default function App() {
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#CBD5E1" />
             <Controls position="bottom-left" />
           </ReactFlow>
+          {topology.devices.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-content-center text-center text-sm text-ink-muted">
+            <strong className="mb-2 text-lg text-ink">搭建你的第一个网络</strong>
+            <p>从「添加设备」放入两台 PC，再拖动端口连线。</p>
+            <p>点击设备配置地址，选择目标 IP 后发包。</p>
+          </div>}
         </main>
 
         {/* 右侧面板 */}
@@ -1454,26 +1560,12 @@ export default function App() {
           onClose={() => setShowCli(false)}
         />
       )}
-      {showAiLab && (
-        <AiLabModal
-          onClose={() => { setShowAiLab(false); setAiLabAutoRun(false); }}
-          onLoadTopology={handleLoadTopology}
-          autoRunOnOpen={aiLabAutoRun}
-          initialTab={aiLabTab}
-          initialChallengeId={aiLabChallengeId}
-          onHunterAnswer={handleHunterAnswer}
-        />
-      )}
+      {overlays}
       {showDefense && (
         <DefenseModal topology={topology} review={reviewReport} srcId={srcDeviceId} dstIp={dstIp}
           onClose={() => setShowDefense(false)} />
       )}
-      {showProfile && (
-        <LearningProfileModal
-          onClose={() => setShowProfile(false)}
-          onRetry={handleRetryMistake}
-        />
-      )}
+
     </div>
   );
 }

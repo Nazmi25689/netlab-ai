@@ -55,6 +55,13 @@ describe('实时路由表 (RIB) 透视', () => {
     });
   });
 
+  it('链路断开后同一前缀只标记一条生效路由', () => {
+    const rows = inspectRoutingTable(cutR1R3(ospfPreset.topology), 'r1')
+      .filter(row => row.destination === '10.0.23.0/24');
+    expect(rows.filter(row => !row.standby).map(row => row.metric)).toEqual([1]);
+    expect(rows.filter(row => row.standby).map(row => row.metric)).toEqual([2]);
+  });
+
   it('关闭 OSPF 后只剩直连与静态路由；未知设备返回空表', () => {
     const noOspf: Topology = {
       ...ospfPreset.topology,

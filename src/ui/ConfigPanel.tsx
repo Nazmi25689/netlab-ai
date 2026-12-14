@@ -192,7 +192,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
         <div>
           <div className="mb-1 flex items-center justify-between">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">实时路由表 (RIB)</span>
-            <span className="font-mono text-[10px] tabular-nums text-ink-faint">{routeRows.length} 条</span>
+            <span className="font-mono text-[10px] tabular-nums text-ink-faint">生效 {routeRows.filter(r => !r.standby).length} · 备选 {routeRows.filter(r => r.standby).length}</span>
           </div>
           <div className="overflow-hidden rounded border border-line bg-white">
             <table className="w-full table-fixed border-collapse font-mono text-[10px] tabular-nums">
@@ -216,7 +216,7 @@ export default function ConfigPanel({ device, topology, onChange, onUpdateTopolo
                         {row.code}
                       </span>
                     </td>
-                    <td className="truncate px-1 py-1 text-ink">{row.destination}</td>
+                    <td className="truncate px-1 py-1 text-ink">{row.destination}{row.standby && <span className="block text-amber-700">备选</span>}</td>
                     <td className="truncate px-1 py-1 text-ink-muted">{row.nextHop ?? '直连'}</td>
                     <td className="px-1 py-1 text-right text-ink-muted">{row.metric}</td>
                   </tr>

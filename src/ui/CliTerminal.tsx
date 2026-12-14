@@ -11,6 +11,8 @@ import {
 } from '../engine/cliInterpreter';
 
 interface Props {
+  initialVendor?: CliVendor;
+  onVendorChange?: (vendor: CliVendor) => void;
   device: Device;
   topology: Topology;
   /** CLI 写配置命令产生的新拓扑：同步画布并清除过期诊断高亮 */
@@ -43,11 +45,11 @@ function lineTone(line: string): string {
   return 'text-[#E2E8F0]';
 }
 
-export default function CliTerminal({ device, topology, onUpdateTopology, pendingCommand }: Props) {
+export default function CliTerminal({ device, topology, onUpdateTopology, pendingCommand, initialVendor = 'huawei', onVendorChange }: Props) {
   const isHost = device.type === 'pc' || device.type === 'server';
-  const [vendor, setVendor] = useState<CliVendor>('huawei');
-  const [session, setSession] = useState<CliSessionState>(() => createCliSession('huawei', device.name));
-  const [lines, setLines] = useState<string[]>(() => banner('huawei', device));
+  const [vendor, setVendor] = useState<CliVendor>(initialVendor);
+  const [session, setSession] = useState<CliSessionState>(() => createCliSession(initialVendor, device.name));
+  const [lines, setLines] = useState<string[]>(() => banner(initialVendor, device));
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -65,6 +67,7 @@ export default function CliTerminal({ device, topology, onUpdateTopology, pendin
   const switchVendor = (next: CliVendor) => {
     if (next === vendor) return;
     setVendor(next);
+    onVendorChange?.(next);
     setSession(createCliSession(next, device.name));
     setLines(banner(next, device));
     setInput('');

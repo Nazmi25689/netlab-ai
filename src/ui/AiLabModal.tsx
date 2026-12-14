@@ -126,9 +126,13 @@ export default function AiLabModal({
 
   // ---------- 真视觉大模型 ----------
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem(API_KEY_STORAGE) ?? '');
-  const [apiBase, setApiBase] = useState<string>(() => localStorage.getItem(API_BASE_STORAGE) ?? DEFAULT_API_BASE);
-  const [modelName, setModelName] = useState<string>(() => localStorage.getItem('netlab-ai.vision-model') ?? 'gpt-4o-mini');
+  const [apiKey, setApiKey] = useState('');
+  const [apiBase, setApiBase] = useState(() => {
+    try { return localStorage.getItem(API_BASE_STORAGE) ?? DEFAULT_API_BASE; } catch { return DEFAULT_API_BASE; }
+  });
+  const [modelName, setModelName] = useState(() => {
+    try { return localStorage.getItem('netlab-ai.vision-model') ?? 'gpt-4o-mini'; } catch { return 'gpt-4o-mini'; }
+  });
   const [visionBusy, setVisionBusy] = useState(false);
   const [visionError, setVisionError] = useState('');
 
@@ -263,7 +267,7 @@ export default function AiLabModal({
     resetRun();
     const key = apiKey.trim();
     if (!key) {
-      setVisionError('请先填入 API Key（仅保存在你浏览器 localStorage），或改用上方免 Key 样例。');
+      setVisionError('请先填入 API Key，或改用上方免 Key 样例。');
       return;
     }
     if (!imageDataUrl) {
@@ -276,10 +280,11 @@ export default function AiLabModal({
     const timeout = window.setTimeout(() => controller.abort(), 90000);
     setVisionBusy(true);
     try {
-      localStorage.setItem(API_KEY_STORAGE, key);
-      localStorage.setItem(API_BASE_STORAGE, apiBase.trim() || DEFAULT_API_BASE);
-      localStorage.setItem('netlab-ai.vision-model', modelName.trim() || 'gpt-4o-mini');
 
+      try {
+        localStorage.setItem(API_BASE_STORAGE, apiBase.trim() || DEFAULT_API_BASE);
+        localStorage.setItem('netlab-ai.vision-model', modelName.trim() || 'gpt-4o-mini');
+      } catch { /* 允许在禁用存储的浏览器中使用当前设置 */ }
       const messages = buildVisionMessages(caption.trim(), imageDataUrl);
       const resp = await fetch(apiBase.trim() || DEFAULT_API_BASE, {
         signal: controller.signal,
@@ -716,7 +721,7 @@ export default function AiLabModal({
             {showAdvanced && (
               <div className="space-y-2 border-t border-line p-2.5">
                 <p className="text-xs leading-5 text-ink-muted">
-                  识图时，浏览器会将密钥和图片发送给指定接口，并将密钥保存在此浏览器中。请核对接口地址，避免在公用电脑上填写。模拟答辩单独填写密钥，不会读取这里的密钥。
+                  识图时，浏览器会将密钥和图片发送给指定接口，新输入的密钥仅在当前窗口打开期间使用。请核对接口地址，避免在公用电脑上填写。模拟答辩单独填写密钥，不会读取这里的密钥。
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block">
@@ -750,7 +755,7 @@ export default function AiLabModal({
                 </div>
                 <button type="button" disabled={visionBusy} className="text-xs text-brand underline" onClick={() => {
                   setApiKey('');
-                  localStorage.removeItem(API_KEY_STORAGE);
+                  try { localStorage.removeItem(API_KEY_STORAGE); } catch { /* 浏览器禁用了存储 */ }
                 }}>清除本机识图密钥</button>
                 <button
                   onClick={handleVisionGenerate}
