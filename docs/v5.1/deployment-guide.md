@@ -97,3 +97,40 @@ npm run test:online  # 服务端冒烟（评分、隔离、重启、换目录、
 npm run pack:trae    # 生成部署包
 node scripts/v51-screenshots.cjs   # 重新采集 docs/v5.1/screenshots 真实截图
 ```
+
+## 7. TRAE「我的站点」云端部署实录（2026-12-14）
+
+### 7.1 站点信息
+
+| 项 | 值 |
+| --- | --- |
+| 站点名称 | NetLab AI V5.1 智慧教学版 |
+| 站点 ID | `37pqa9rguzryh88k6nk` |
+| 访问地址 | https://37pqa9rguzryh88k6nk.traesite.cn |
+| 可见范围 | 所有人可见（public） |
+| 部署类型 | FunctionWeb（Node.js 20），与两个 V5.0 StaticWeb 静态站完全独立 |
+| 成功部署 ID | `dep_6b200c09729a42de872575ad` |
+| 资源规格 | 1 CPU / 2 GiB，QPS 100，日出口 10 GiB |
+
+### 7.2 部署适配器约定（踩坑后定稿）
+
+- 平台**不会自动注入 `PORT`**：首次部署进程回退监听默认 5181，健康检查期望 8000，60 秒超时失败（`PRODUCTION_RELEASE_FAILED`）。
+- 修复：执行配置 `runtime.environment` 显式设置 `PORT=8000`，并在 `run.sh` 中 `export PORT="${PORT:-8000}"` 双保险；`runtime.port` 同步设为 8000。
+- 运行数据目录通过 `run.sh` 重定向到 `${TMPDIR:-/tmp}/netlab-data`，应用启动时自行 `mkdir -p`，避免向只读应用目录写入。
+- 构建输出目录设为 `app/`：构建后 `app/server.js`、`app/app.js`、`app/run.sh` 与 `app/dist/`（前端资源）同级，匹配服务端相对路径 `dist/index.html`。
+- 包体仅约 1.78 MiB，零外部依赖，远端构建只做文件拷贝，20 秒级完成。
+
+### 7.3 线上验收结果（全部通过）
+
+- `GET /api/health` → 200 `{"ok":true,"storage":"file","version":"5.1.0"}`
+- `GET /` → 200，标题 `NetLab AI V5.1 · 智慧教学版`；`/assets/*` JS/CSS 均 200 且 MIME 正确
+- `POST /api/teacher` 成功签发 24 位教师密钥；带 Bearer 的 `POST /api/read` 鉴权通过
+- `POST /api/class` 创建含中文名单的班级，再次 read 数据完整持久化（注意：调用方须以 UTF-8 字节发送请求体，避免中文被编码成相同占位符触发「学生编号不能重复」）
+- 线上 JS 产物包含全部入口：`#teacher`、`#student`、`#room=<密钥>`、`#demo`
+- 站点截图由平台自动刷新成功
+
+### 7.4 仍成立的边界
+
+- 首次失败部署 `dep_6b200b59eba0636a5ba77a3d` 保留在部署历史中，可用于追溯端口问题。
+- 数据写入实例临时目录：进程重启内可保留，**重新部署 / 实例替换不保证保留**；正式使用须按第 4 节接入外部数据库。
+- 授权仍是体验链接而非正式账号体系；体验班级 24 小时自动清理。
