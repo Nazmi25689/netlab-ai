@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Plus, Send, TriangleAlert } from 'lucide-react';
 import LabCanvas from './LabCanvas';
+import AiDraftPanel from './AiDraftPanel';
 import { Badge, Evidence } from './ClassroomShared';
 import {
+  cloneTopology,
+  LAB_DIFFICULTY_LABEL,
   LAB_KIND_LABEL,
   describeFault,
   faultKey,
@@ -13,9 +16,11 @@ import {
   type CheckSpec,
   type Experiment,
   type FaultSpec,
+  type LabDifficulty,
 } from '../engine/classroom';
 import { LAB_TEMPLATES, buildTemplate } from '../engine/labTemplates';
 import type { ClassRecord } from '../engine/classroomStore';
+import type { Device, DeviceInterface } from '../engine/types';
 
 type Props = {
   classes: ClassRecord[];
@@ -63,6 +68,31 @@ export default function ExperimentEditor({ classes, onPublish, onCancel, busy }:
     });
   }
 
+  /** 引擎允许范围内的设备参数编辑：仅设备名与接口 IP/掩码/网关，端口、连线、类型固定 */
+  function patchDevice(deviceId: string, change: (device: Device) => void) {
+    const base = cloneTopology(experiment.base);
+    const device = base.devices.find((item) => item.id === deviceId);
+    if (device) change(device);
+    patch({ base });
+  }
+
+  function updateIface(deviceId: string, ifaceName: string, field: 'ip' | 'mask' | 'gateway', value: string) {
+    const trimmed = value.trim();
+    patchDevice(deviceId, (device) => {
+      const iface = device.interfaces.find((item) => item.name === ifaceName);
+      if (!iface) return;
+      if (trimmed) iface[field] = trimmed;
+      else delete (iface as Partial<DeviceInterface>)[field];
+    });
+  }
+
+  /** AI 草案应用：只替换编辑器草稿，不发布；应用失败时草稿保持不变 */
+  function applyAiExperiment(next: Experiment, templateId: string) {
+    setTemplateId(templateId);
+    setExperiment(next);
+    setError('');
+  }
+
   async function publish() {
     if (!klass) {
       setError('请先选择班级');
@@ -84,6 +114,8 @@ export default function ExperimentEditor({ classes, onPublish, onCancel, busy }:
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_420px]">
       <div className="space-y-3">
+        <AiDraftPanel onApply={applyAiExperiment} />
+
         <section className="rounded-lg border border-line bg-surface p-3">
           <h2 className="text-sm font-semibold text-ink">① 选择实验模板</h2>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -185,11 +217,80 @@ export default function ExperimentEditor({ classes, onPublish, onCancel, busy }:
                 className="w-16 rounded border border-line bg-white px-2 py-1 font-mono text-xs tabular-nums"
               />
             </label>
+            <label className="flex items-center gap-1">
+              难度
+              <select
+                value={experiment.difficulty ?? 'medium'}
+                onChange={(event) => patch({ difficulty: event.target.value as LabDifficulty })}
+                className="ml-1 rounded border border-line bg-white px-2 py-1 text-xs text-ink"
+              >
+                {(Object.keys(LAB_DIFFICULTY_LABEL) as LabDifficulty[]).map((key) => (
+                  <option key={key} value={key}>
+                    {LAB_DIFFICULTY_LABEL[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </section>
 
         <section className="rounded-lg border border-line bg-surface p-3">
-          <h2 className="text-sm font-semibold text-ink">③ 初始故障（可多选）</h2>
+          <h2 className="text-sm font-semibold text-ink">③ 设备参数（可选）</h2>
+          <p className="mt-1 text-xs text-ink-muted">
+            仅允许在引擎范围内修改设备名与接口 IP / 掩码 / 网关；端口、连线与设备类型固定。修改后评分项目标 IP 下拉与预检联动更新，非法或重复 IP 会被预检拦下。
+          </p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {experiment.base.devices.map((device) => (
+              <div key={device.id} className="rounded border border-line p-2">
+                <div className="flex items-center gap-2">
+                  <input
+                    value={device.name}
+                    maxLength={20}
+                    aria-label={`${device.id} 设备名`}
+                    onChange={(event) =>
+                      patchDevice(device.id, (item) => {
+                        item.name = event.target.value;
+                      })
+                    }
+                    className="w-28 rounded border border-line bg-white px-2 py-1 text-xs font-medium text-ink"
+                  />
+                  <Badge tone="muted">{device.type}</Badge>
+                </div>
+                <div className="mt-1.5 space-y-1">
+                  {device.interfaces.map((iface) => (
+                    <div key={iface.name} className="flex items-center gap-1.5">
+                      <span className="w-16 shrink-0 font-mono text-[11px] text-ink-faint tabular-nums">{iface.name}</span>
+                      <input
+                        value={iface.ip ?? ''}
+                        placeholder="IP"
+                        aria-label={`${device.name} ${iface.name} IP`}
+                        onChange={(event) => updateIface(device.id, iface.name, 'ip', event.target.value)}
+                        className="w-28 rounded border border-line bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink tabular-nums"
+                      />
+                      <input
+                        value={iface.mask ?? ''}
+                        placeholder="掩码"
+                        aria-label={`${device.name} ${iface.name} 掩码`}
+                        onChange={(event) => updateIface(device.id, iface.name, 'mask', event.target.value)}
+                        className="w-24 rounded border border-line bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink tabular-nums"
+                      />
+                      <input
+                        value={iface.gateway ?? ''}
+                        placeholder="网关"
+                        aria-label={`${device.name} ${iface.name} 网关`}
+                        onChange={(event) => updateIface(device.id, iface.name, 'gateway', event.target.value)}
+                        className="w-24 rounded border border-line bg-white px-1.5 py-0.5 font-mono text-[11px] text-ink tabular-nums"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-line bg-surface p-3">
+          <h2 className="text-sm font-semibold text-ink">④ 初始故障（可多选）</h2>
           <p className="mt-1 text-xs text-ink-muted">勾选后由引擎在健康拓扑上确定性地注入，学生端只看到结果拓扑。</p>
           <div className="mt-2 max-h-56 space-y-1 overflow-auto">
             {options.map((fault) => {
@@ -205,7 +306,7 @@ export default function ExperimentEditor({ classes, onPublish, onCancel, busy }:
         </section>
 
         <section className="rounded-lg border border-line bg-surface p-3">
-          <h2 className="text-sm font-semibold text-ink">④ 评分项与分值（合计必须为 100）</h2>
+          <h2 className="text-sm font-semibold text-ink">⑤ 评分项与分值（合计必须为 100）</h2>
           <div className="mt-2 space-y-2">
             {experiment.checks.map((check, index) => (
               <div key={`${check.label}-${index}`} className="rounded border border-line p-2">

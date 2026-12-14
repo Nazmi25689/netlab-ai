@@ -65,6 +65,37 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '创建实验' }).click();
     await teacher.getByText('OSPF 三角拓扑综合实验').first().waitFor();
     await teacher.getByText('预检通过').waitFor();
+
+    // ---------- V5.2 教学版：AI 辅助出题（预置示例 + 无 Key 回退 + 异常不覆盖草稿） ----------
+    await teacher.getByRole('button', { name: /AI 辅助出题/ }).click();
+    await teacher.getByText('免 Key 预置示例（离线可体验，未调用模型）').waitFor();
+    await teacher.getByText(/未配置模型 Key/).waitFor();
+    // 无 Key 时点生成：提示配置 Key，草稿保持不变
+    const titleInput = teacher.getByLabel('实验名称');
+    const originalTitle = await titleInput.inputValue();
+    await teacher.getByPlaceholder(/大二 OSPF 路由修复/).fill('OSPF 断链绕行');
+    await teacher.getByRole('button', { name: /生成（需先在 AI 实验室配置/ }).click();
+    await teacher.getByText(/未配置模型 API Key/).waitFor();
+    assert.equal(await titleInput.inputValue(), originalTitle, 'AI 失败时不得覆盖草稿');
+    // 预置示例：走同一解析与引擎预检链路，明确标注未调用模型
+    await teacher.getByRole('button', { name: /大二 OSPF 路由修复，断链绕行，20 分钟/ }).click();
+    await teacher.getByText('预置示例 · 未调用任何模型').waitFor();
+    await teacher.getByText('引擎预检（初始故障与参考解实测）').waitFor();
+    await teacher.getByText('应用到编辑器（不发布）').waitFor();
+    await teacher.getByRole('button', { name: '应用到编辑器（不发布）' }).click();
+    await teacher.getByText('已应用到编辑器').waitFor();
+    assert.equal(await titleInput.inputValue(), 'OSPF 路由修复与断链绕行（20 分钟）');
+    await teacher.getByText('预检通过').waitFor();
+
+    // ---------- V5.2 教学版：设备参数编辑（引擎范围内）与预检联动 ----------
+    const pcIpInput = teacher.getByLabel('PC1 G0/0/1 IP');
+    const pcIp = await pcIpInput.inputValue();
+    await pcIpInput.fill('999.1.1.1');
+    await teacher.getByText('预检未通过').waitFor();
+    await teacher.getByText(/不是合法 IPv4/).waitFor();
+    await pcIpInput.fill(pcIp);
+    await teacher.getByText('预检通过').waitFor();
+
     await teacher.getByRole('button', { name: '发布到班级' }).click();
     await teacher.getByText('已发布').first().waitFor();
 
@@ -93,6 +124,10 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '刷新' }).click();
     await teacher.getByText('已刷新').waitFor();
     await teacher.getByRole('button', { name: '教学工作台' }).click();
+    await teacher.getByRole('heading', { name: '成绩分布' }).waitFor();
+    await teacher.getByRole('heading', { name: '知识点掌握与薄弱项' }).waitFor();
+    await teacher.getByRole('heading', { name: '针对性教学建议' }).waitFor();
+    await teacher.getByText(/统计口径/).waitFor();
     await teacher.getByRole('button', { name: '查看批改' }).first().click();
     await teacher.getByText('人工复核').waitFor();
     await teacher.getByLabel('最终成绩').fill('95');
@@ -198,7 +233,7 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: /教师工作台/ }).click();
     await teacher.getByText('教师工作台').first().waitFor();
 
-    console.log('classroom smoke: 建班、出题、发布、学生作答、服务端评分、教师复核、离线演示、90 秒演示、桌面多分辨率与演示画布重适配全部通过');
+    console.log('classroom smoke: 建班、出题、AI 辅助出题（预置示例/无 Key 回退/不覆盖草稿）、设备参数编辑与预检联动、发布、学生作答、服务端评分、教师复核、成绩分布/知识点/教学建议统计、离线演示、90 秒演示、桌面多分辨率与演示画布重适配全部通过');
   } finally {
     await browser.close();
     await stop();

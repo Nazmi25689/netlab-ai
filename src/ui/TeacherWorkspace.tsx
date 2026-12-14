@@ -21,6 +21,7 @@ import {
   type Assignment,
   type Experiment,
 } from '../engine/classroom';
+import { assignmentAnalytics, distributionBarMax } from '../engine/assignmentAnalytics';
 import { assignmentClassId, type ClassRecord, type ClassroomStore, type TeacherData } from '../engine/classroomStore';
 
 type Tab = 'workbench' | 'classes' | 'authoring' | 'grading' | 'online';
@@ -92,6 +93,7 @@ export default function TeacherWorkspace({
   const assignment: Assignment | undefined =
     visibleAssignments.find((item) => item.id === assignmentId) ?? visibleAssignments[0];
   const stats = assignment ? assignmentStats(assignment) : null;
+  const analytics = assignment ? assignmentAnalytics(assignment) : null;
   const submissions = assignment?.submissions ?? [];
   const current = submissions.find((item) => item.name === studentName) ?? submissions[0];
   const classOf = (item: Assignment) => data.classes.find((klass) => klass.id === assignmentClassId(item));
@@ -339,6 +341,98 @@ export default function TeacherWorkspace({
                   </div>
                 </section>
               </div>
+
+              {analytics && (
+                <>
+                  <p className="text-[11px] text-ink-faint">
+                    统计口径：按 {analytics.submitted} 份最新提交计算（每位学生只计最新一次，重交不重复计入）；成绩分布与平均分使用最终分（教师复核分优先，未复核用引擎判定分）；无人提交时如实显示暂无数据，不做任何推断。
+                  </p>
+                  <div className="grid gap-3 lg:grid-cols-3">
+                    <section className="rounded-lg border border-line bg-surface p-3">
+                      <h2 className="text-sm font-semibold text-ink">成绩分布</h2>
+                      <p className="mt-0.5 text-[11px] text-ink-faint">
+                        最终分：{analytics.mean === null ? '—' : analytics.mean.toFixed(1)} 均值
+                        {analytics.engineMean !== null && analytics.engineMean !== analytics.mean && (
+                          <> · 引擎判定分均值 {analytics.engineMean.toFixed(1)}（未复核口径）</>
+                        )}
+                      </p>
+                      <div className="mt-2 space-y-1.5">
+                        {analytics.distribution.map((band) => (
+                          <div key={band.label} className="flex items-center gap-2">
+                            <span className="w-14 shrink-0 font-mono text-[11px] text-ink-faint tabular-nums">{band.label}</span>
+                            <div className="h-4 flex-1 overflow-hidden rounded-sm border border-line/60 bg-canvas">
+                              <div
+                                className="h-full bg-brand/80"
+                                style={{ width: `${(band.count / distributionBarMax(analytics.distribution)) * 100}%` }}
+                              />
+                            </div>
+                            <span className="w-6 text-right font-mono text-[11px] tabular-nums text-ink">{band.count}</span>
+                          </div>
+                        ))}
+                      </div>
+                      {analytics.submitted === 0 && (
+                        <p className="mt-2 text-[11px] text-ink-faint">暂无提交数据。</p>
+                      )}
+                    </section>
+
+                    <section className="rounded-lg border border-line bg-surface p-3">
+                      <h2 className="text-sm font-semibold text-ink">知识点掌握与薄弱项</h2>
+                      <div className="mt-2 space-y-2">
+                        {analytics.knowledge.map((item) => (
+                          <div key={item.dimension} className="rounded border border-line p-2">
+                            <div className="flex items-center gap-2">
+                              <strong className="text-xs text-ink">{item.label}（{item.topic}）</strong>
+                              {item.level === 'good' && <Badge tone="ok">掌握良好</Badge>}
+                              {item.level === 'ok' && <Badge tone="brand">基本掌握</Badge>}
+                              {item.level === 'weak' && <Badge tone="danger">薄弱项</Badge>}
+                              {item.level === 'empty' && <Badge tone="muted">暂无数据</Badge>}
+                            </div>
+                            <div className="mt-1 flex justify-between text-[11px] text-ink-muted">
+                              <span>评分项通过 {item.passed} / {item.total}</span>
+                              <span className="font-mono tabular-nums">
+                                {item.rate === null ? '—' : `${Math.round(item.rate * 100)}%`}
+                              </span>
+                            </div>
+                            <progress
+                              max={item.total || 1}
+                              value={item.passed}
+                              className="mt-1 h-1.5 w-full accent-brand"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-[11px] text-ink-faint">
+                        按本实验类型（{assignment?.experiment.kind ?? '—'}）归入学习画像能力维度；空数据显示「暂无数据」。
+                      </p>
+                    </section>
+
+                    <section className="rounded-lg border border-line bg-surface p-3">
+                      <h2 className="text-sm font-semibold text-ink">针对性教学建议</h2>
+                      <ul className="mt-2 space-y-1.5">
+                        {analytics.advice.map((item) => (
+                          <li
+                            key={item.text}
+                            className={`rounded border px-2 py-1.5 text-xs ${
+                              item.tone === 'ok'
+                                ? 'border-ok/40 bg-ok-soft text-ok-deep'
+                                : item.tone === 'warn'
+                                  ? 'border-warn/40 bg-warn-soft text-warn-deep'
+                                  : item.tone === 'empty'
+                                    ? 'border-line bg-canvas text-ink-faint'
+                                    : 'border-brand/30 bg-brand-soft text-brand'
+                            }`}
+                          >
+                            {item.text}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="mt-2 text-[11px] text-ink-faint">
+                        建议仅由真实提交数据推导；复核分与引擎判定分的区别已在上方口径中说明。
+                      </p>
+                    </section>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>

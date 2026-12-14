@@ -29,6 +29,7 @@ export default {
         },
         warn: {
           DEFAULT: '#F59E0B',
+          deep: '#B45309',
           soft: '#FFFBEB',
         },
       },

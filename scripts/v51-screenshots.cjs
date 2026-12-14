@@ -59,6 +59,17 @@ async function stop() {
     await teacher.getByRole('button', { name: '创建实验' }).click();
     await teacher.getByText('预检通过').waitFor();
     await shot(teacher, '03-可视化出题与预检.png');
+
+    // V5.2 教学版：AI 辅助出题（预置示例走同一解析与引擎预检链路）
+    await teacher.getByRole('button', { name: /AI 辅助出题/ }).click();
+    await teacher.getByRole('button', { name: /大二 OSPF 路由修复，断链绕行，20 分钟/ }).click();
+    await teacher.getByText('预置示例 · 未调用任何模型').waitFor();
+    await shot(teacher, '03b-AI辅助出题-预置示例与引擎预检.png');
+    await teacher.getByRole('button', { name: '应用到编辑器（不发布）' }).click();
+    await teacher.getByText('已应用到编辑器').waitFor();
+    await teacher.getByRole('heading', { name: /设备参数/ }).scrollIntoViewIfNeeded();
+    await shot(teacher, '03c-设备参数编辑与联动预检.png');
+
     await teacher.getByRole('button', { name: '发布到班级' }).click();
     await teacher.getByText('已发布').first().waitFor();
     await teacher.getByText('教师管理链接').waitFor();
@@ -80,6 +91,8 @@ async function stop() {
     await teacher.getByText('已刷新').waitFor();
     await teacher.getByRole('button', { name: '教学工作台' }).click();
     await shot(teacher, '08-教师工作台统计.png');
+    await teacher.getByRole('heading', { name: '成绩分布' }).scrollIntoViewIfNeeded();
+    await shot(teacher, '08b-成绩分布-知识点与教学建议.png');
     await teacher.getByRole('button', { name: '查看批改' }).first().click();
     await teacher.getByText('人工复核').waitFor();
     await teacher.getByLabel('最终成绩').fill('95');

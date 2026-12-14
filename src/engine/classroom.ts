@@ -27,6 +27,15 @@ export type LabKind =
   | 'acl'
   | 'nat';
 
+/** 实验难度（教师出题元信息，不参与引擎评分） */
+export type LabDifficulty = 'easy' | 'medium' | 'hard';
+
+export const LAB_DIFFICULTY_LABEL: Record<LabDifficulty, string> = {
+  easy: '入门',
+  medium: '进阶',
+  hard: '挑战',
+};
+
 export const LAB_KIND_LABEL: Record<LabKind, string> = {
   ospf: 'OSPF 动态路由',
   vlan: 'VLAN 配置',
@@ -102,6 +111,8 @@ export type Experiment = {
   answer: boolean;
   maxSubmits: number;
   minutes: number;
+  /** 难度（easy / medium / hard），仅展示与 AI 出题用 */
+  difficulty?: LabDifficulty;
   /** 演示数据标记：与正式教学数据隔离 */
   demo?: boolean;
 };
@@ -540,7 +551,19 @@ export function precheck(experiment: Experiment): PrecheckReport {
 
   const ids = new Set(base.devices.map((device) => device.id));
   const ips = new Set<string>();
-  for (const device of base.devices) for (const iface of device.interfaces) if (iface.ip) ips.add(iface.ip);
+  const ipOwners = new Map<string, string>();
+  for (const device of base.devices)
+    for (const iface of device.interfaces) {
+      if (iface.ip) {
+        if (!isIpv4(iface.ip)) problems.push(`${device.name} 的 ${iface.name} IP「${iface.ip}」不是合法 IPv4`);
+        else {
+          const owner = ipOwners.get(iface.ip);
+          if (owner) problems.push(`IP ${iface.ip} 重复（${owner} 与 ${device.name} ${iface.name}）`);
+          else ipOwners.set(iface.ip, `${device.name} ${iface.name}`);
+          ips.add(iface.ip);
+        }
+      }
+    }
 
   const probes = new Map<string, { success: boolean; label: string }>();
   for (const check of checks) {
@@ -567,8 +590,17 @@ export function precheck(experiment: Experiment): PrecheckReport {
   }
 
   const initialTopo = initialTopology(experiment);
-  const reference = gradeSubmission(experiment, base);
-  const initial = gradeSubmission(experiment, initialTopo);
+  let reference: GradeResult;
+  let initial: GradeResult;
+  try {
+    reference = gradeSubmission(experiment, base);
+    initial = gradeSubmission(experiment, initialTopo);
+  } catch (error) {
+    // 拓扑含非法地址时引擎无法评分：报出问题但不能让预检崩溃
+    reference = { rows: [], score: 0, total: 100 };
+    initial = { rows: [], score: 0, total: 100 };
+    problems.push(`拓扑含非法地址导致引擎无法评分：${error instanceof Error ? error.message : String(error)}`);
+  }
 
   if (reference.total !== 100 || reference.score !== 100)
     problems.push(`参考方案只能得 ${reference.score} 分，题目本身有误（${reference.rows.filter((r) => !r.ok).map((r) => r.label).join('、')}）`);

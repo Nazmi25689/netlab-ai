@@ -153,3 +153,27 @@ TRAE 已有 8 种模板，参考目录为早期实现，未覆盖。发现时长
 - 云端：新建独立站点 37pqrsspy6dca1rl53q（https://37pqrsspy6dca1rl53q.traesite.cn），
   线上 30 项真实验收全过（test-report 第 8 节）；V5.1.1/V5.1.0/V5.0 站点未动。
 - 详见 交接档案/2026-12-15-V5.1.2-发布记录.md。
+
+## V5.2.0 最终参赛功能版 + 5.2.1-rc.1 教学增强（2026-12-15）
+
+### V5.2.0（已推送 main 708c68c / 标签 v5.2.0）
+
+1. 视觉统一：`packet.css` 数据包对比弹窗配色归正到工程风色板（#2563EB/#EFF6FF/#0F172A，圆角 8px）。
+2. 学生端补「体验数据默认保留 24 小时，服务重新部署后可能清空」提示（StudentHub 联机态）。
+3. 版本号统一 5.2.0（package/lock、server health、index.html、7 处 UI 徽章、pack-trae zip 名）。
+4. 包含此前 V5.1.3 提交链（ee00f29 首页三主入口、3d5be6f 学生学习返回路径修复），随同推送。
+
+### 5.2.1-rc.1 教学增强（本地 feature/v5.2-teaching，未推送未部署）
+
+1. **AI 辅助出题**：`engine/aiAssist.ts` + `ui/AiDraftPanel.tsx`。中文教学目标 → 可选真实模型
+   （复用 AI 实验室 localStorage 设置，仅发目标文本）/ 免 Key 预置示例 ×3；输出严格约束到
+   8 套模板、可枚举故障与按索引调整的评分项（总分必须 100），非法项剔除、越界夹取并提示；
+   解析/网络失败不覆盖草稿；应用后仍需 precheck 与教师手动发布；服务端 publish 校验不变。
+2. **模板出题增强**：ExperimentEditor 新增难度字段与「③ 设备参数」区（设备名/接口 IP/掩码/网关
+   引擎范围内编辑）；precheck 新增 IP 合法性/重复校验，非法地址时评分兜底为问题项而非崩溃。
+3. **统计增强**：`engine/assignmentAnalytics.ts` + TeacherWorkspace 三卡（成绩分布五档条形图、
+   知识点掌握/薄弱项、针对性教学建议）；口径透明（每人最新一次提交、复核分优先），空数据不伪造。
+4. 测试：单测 356/356（新增 aiAssist 23 项、assignmentAnalytics 9 项，覆盖正常/非法 AI 响应、
+   模型失败、预检、重交去重与复核统计）；tsc、build、offline、三组冒烟（课堂冒烟含新功能）、
+   test:online、pack:trae 独立启动 health 5.2.0 全过；截图 docs/v5.1/screenshots/v521rc1/。
+5. 详见 交接档案/2026-12-15-V5.2.0与5.2.1-rc.1教学增强.md。待用户验收后安排 5.2.1 与部署。
