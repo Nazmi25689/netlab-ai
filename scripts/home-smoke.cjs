@@ -87,11 +87,17 @@ const url = require('url').pathToFileURL(require('path').resolve(process.argv[2]
     }
     await click('思科 · 校园网综合实训');
     await click('返回厂商实训');
-    await click('返回首页');
-    await home();
-    console.log('student hub + vendor exercises OK');
+    // 从学生学习进入的课程/厂商实训/故障挑战：返回应回到学生学习
+    await click('返回学生学习');
+    await p.getByText('学生作业').first().waitFor();
+    await click('课程学习');
+    await click('返回学生学习');
+    await p.getByText('学生作业').first().waitFor();
+    await click('故障挑战');
+    await click('返回学生学习');
+    await p.getByText('学生作业').first().waitFor();
+    console.log('student hub + vendor exercises + back-to-student OK');
     // 课程学习：从学生学习导航进入，发包诊断与数据包对比逐跳回放
-    await click('学生学习');
     await click('课程学习');
     await p.locator('.hub-row').first().click();
     await click('发包诊断');

@@ -1,5 +1,5 @@
 import { CourseCheck } from './ui/CourseCheck';
-import { currentPage, go, LearningHome } from './ui/LearningHome';
+import { currentPage, go, LearningHome, backTarget } from './ui/LearningHome';
 import { readDraft, useCanvasDraft } from './ui/useCanvasDraft';
 import { House, Undo2, Redo2 } from 'lucide-react';
 import { CampusLab } from './ui/CampusLab';
@@ -1017,8 +1017,14 @@ export default function App() {
 
   if (page === 'campus' || page === 'campus-practice') {
     const fromLibrary = page === 'campus-practice';
+    const raw = backTarget();
+    const at = raw.indexOf('@');
+    const dest = at >= 0 ? raw.slice(0, at) : '';
+    const tail = at >= 0 ? raw.slice(at + 1) : '';
     return <CampusLab backText={fromLibrary ? '返回厂商实训' : '返回画布'}
-      close={() => go(fromLibrary ? 'vendors' : 'canvas')} />;
+      close={() => (raw
+        ? go(dest || (fromLibrary ? 'vendors' : 'canvas'), tail || undefined)
+        : go(fromLibrary ? 'vendors' : 'canvas'))} />;
   }
   if (page !== 'canvas') {
     const draft = canvas.draft;

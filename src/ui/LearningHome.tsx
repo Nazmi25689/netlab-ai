@@ -87,16 +87,23 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
         <button onClick={() => onStart('blank')}>新建空白画布</button></div>}
     </main> : <main className="hub-detail">
       {(() => {
-        const backTo = backTarget() || (practice ? 'vendors' : 'home');
-        const label = backTo === 'canvas' ? '返回画布' : practice ? '返回厂商实训' : '返回首页';
-        return <button className="hub-back" onClick={() => go(backTo)}><ArrowLeft size={18}/>{label}</button>;
+        const raw = backTarget();
+        const at = raw.indexOf('@');
+        const dest = at >= 0 ? raw.slice(0, at) : raw;
+        const tail = at >= 0 ? raw.slice(at + 1) : '';
+        const effective = dest || (practice ? 'vendors' : 'home');
+        const label =
+          effective === 'student' ? '返回学生学习' :
+          effective === 'canvas' ? '返回画布' :
+          practice ? '返回厂商实训' : '返回首页';
+        return <button className="hub-back" onClick={() => go(effective, tail || undefined)}><ArrowLeft size={18}/>{label}</button>;
       })()}
       <h1>{pages[page]}</h1>
       {page === 'vendors' && <>
         <p>先在内置终端练习，再到对应模拟器验证。这里不会连接外部软件。</p>
-        <Row title="华为 eNSP · VRP 命令练习" text="在 R2 上查看路由表，补全回程静态路由。" open={() => go('huawei')}/>
-        <Row title="思科 Packet Tracer · IOS 命令练习" text="用思科命令完成同一任务，对比两种写法。" open={() => go('cisco')}/>
-        <Row title="思科 · 校园网综合实训" text="配置练习、思科排错、连线与导出、全网验收。" open={() => go('campus-practice')}/>
+        <Row title="华为 eNSP · VRP 命令练习" text="在 R2 上查看路由表，补全回程静态路由。" open={() => go('huawei', backTarget() ? `vendors@${backTarget()}` : 'vendors')}/>
+        <Row title="思科 Packet Tracer · IOS 命令练习" text="用思科命令完成同一任务，对比两种写法。" open={() => go('cisco', backTarget() ? `vendors@${backTarget()}` : 'vendors')}/>
+        <Row title="思科 · 校园网综合实训" text="配置练习、思科排错、连线与导出、全网验收。" open={() => go('campus-practice', backTarget() ? `vendors@${backTarget()}` : undefined)}/>
       </>}
       {practice && <VendorPractice key={page} initial={page}/>}
       {page === 'challenge' && <Row title="盲排考场" text="随机注入一处故障，独立修复后提交验通。可按需查看分级提示。" open={() => onStart('exam')}/>}

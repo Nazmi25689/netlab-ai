@@ -27,9 +27,9 @@ function LearnNav({ onStart }: { onStart?: (action: 'profile') => void }) {
         <GraduationCap size={13} />
         学习导航
       </span>
-      <button type="button" className={item} onClick={() => go('courses')}>课程学习</button>
-      <button type="button" className={item} onClick={() => go('vendors')}>厂商实训</button>
-      <button type="button" className={item} onClick={() => go('challenge')}>故障挑战</button>
+      <button type="button" className={item} onClick={() => go('courses', 'student')}>课程学习</button>
+      <button type="button" className={item} onClick={() => go('vendors', 'student')}>厂商实训</button>
+      <button type="button" className={item} onClick={() => go('challenge', 'student')}>故障挑战</button>
       <button type="button" className={item} onClick={() => onStart?.('profile')}>学习中心 · 错题与成绩</button>
     </nav>
   );
