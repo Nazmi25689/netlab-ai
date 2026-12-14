@@ -1,7 +1,7 @@
 /**
  * 教学端界面冒烟测试（Playwright + 本机 Edge）。
  * 覆盖：教师建班 → 出题 → 发布 → 学生专属链接作答 → 服务端评分 → 教师复核 → 学生看反馈，
- * 以及离线单文件演示模式、90 秒演示与移动端无横向溢出。
+ * 离线单文件演示模式、90 秒演示、桌面多分辨率无横向溢出与演示画布窗口变化后的拓扑重适配。
  * 用法：npm run build && npm run offline && node scripts/classroom-smoke.cjs
  */
 const assert = require('node:assert/strict');
@@ -110,23 +110,59 @@ async function noOverflow(page, label) {
     await student.reload();
     await student.getByText(/教师复核 95 分/).waitFor();
 
-    // ---------- 移动端布局 ----------
-    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    mobile.setDefaultTimeout(15000);
-    await mobile.goto(host + '/#teacher');
-    await mobile.getByText('教师工作台').first().waitFor();
-    await noOverflow(mobile, '教师工作台（390×844）');
-    await mobile.goto(studentLink);
-    await mobile.getByText('实验要求').waitFor();
-    await noOverflow(mobile, '学生实验页（390×844）');
-    await mobile.setViewportSize({ width: 768, height: 1024 });
-    await noOverflow(mobile, '学生实验页（平板）');
-    await mobile.goto(host + '/#student');
-    await mobile.getByRole('button', { name: '开始实验' }).click();
-    await mobile.getByText(/剩余 \d+:/).first().waitFor();
-    await mobile.goto(host + '/#demo');
-    await mobile.getByText(/第 1 \/ 6 步/).waitFor();
-    await mobile.close();
+    // ---------- 桌面多分辨率布局（重点适配档位，无横向溢出） ----------
+    const desktopViewports = [
+      { width: 1280, height: 720 },
+      { width: 1366, height: 768 },
+      { width: 1440, height: 900 },
+      { width: 1536, height: 864 },
+      { width: 1920, height: 1080 },
+    ];
+    for (const viewport of desktopViewports) {
+      await teacher.setViewportSize(viewport);
+      await noOverflow(teacher, `教师工作台（${viewport.width}×${viewport.height}）`);
+    }
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+      await student.setViewportSize(viewport);
+      await student.getByText('实验要求').waitFor();
+      await noOverflow(student, `学生实验页（${viewport.width}×${viewport.height}）`);
+    }
+
+    // ---------- 90 秒演示：窗口变化后拓扑重新适配，设备不超出画布 ----------
+    const demo = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    demo.setDefaultTimeout(15000);
+    await demo.goto(host + '/#demo');
+    await demo.getByText(/第 1 \/ 6 步/).waitFor();
+    await demo.locator('[aria-label="演示拓扑"] .react-flow__node').first().waitFor();
+    await demo.waitForTimeout(600);
+
+    const assertNodesInsideCanvas = async (label) => {
+      const boxes = await demo.evaluate(() => {
+        const canvas = document.querySelector('[aria-label="演示拓扑"]');
+        const c = canvas.getBoundingClientRect();
+        const nodes = [...canvas.querySelectorAll('.react-flow__node')].map((node) => {
+          const r = node.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        });
+        return { canvas: { left: c.left, top: c.top, right: c.right, bottom: c.bottom }, nodes };
+      });
+      assert.ok(boxes.nodes.length >= 4, `${label} 演示画布至少应有 4 台设备，实际 ${boxes.nodes.length}`);
+      for (const node of boxes.nodes) {
+        assert.ok(
+          node.left >= boxes.canvas.left - 1 && node.right <= boxes.canvas.right + 1 &&
+            node.top >= boxes.canvas.top - 1 && node.bottom <= boxes.canvas.bottom + 1,
+          `${label} 设备超出画布：节点 [${node.left},${node.top},${node.right},${node.bottom}] vs 画布 [${boxes.canvas.left},${boxes.canvas.top},${boxes.canvas.right},${boxes.canvas.bottom}]`,
+        );
+      }
+    };
+
+    await assertNodesInsideCanvas('演示画布 1920×1080');
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 1100, height: 650 }]) {
+      await demo.setViewportSize(viewport);
+      await demo.waitForTimeout(600);
+      await assertNodesInsideCanvas(`演示画布 ${viewport.width}×${viewport.height}`);
+    }
+    await demo.close();
 
     // ---------- 离线单文件演示模式 ----------
     const fileUrl = pathToFileURL(offline).href;
@@ -162,7 +198,7 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: /教师体验/ }).click();
     await teacher.getByText('教师工作台').first().waitFor();
 
-    console.log('classroom smoke: 建班、出题、发布、学生作答、服务端评分、教师复核、离线演示、90 秒演示与移动端布局全部通过');
+    console.log('classroom smoke: 建班、出题、发布、学生作答、服务端评分、教师复核、离线演示、90 秒演示、桌面多分辨率与演示画布重适配全部通过');
   } finally {
     await browser.close();
     await stop();

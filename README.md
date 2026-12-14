@@ -53,7 +53,9 @@
 [![Tests](https://img.shields.io/badge/Vitest-279%2F279%20Passed-10B981?style=flat-square)](#本地运行与测试)
 [![Stack](https://img.shields.io/badge/React%2019%20%2B%20TypeScript-Vite%20%2B%20React%20Flow-6366F1?style=flat-square)](#技术栈与架构)
 
-**早期在线演示（v4 请用上方离线版）**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，无需登录与本地环境，打开后点顶栏「60 秒看亮点」自动串演全部核心能力；支持桌面端与手机端）
+**V5.1.2 在线演示（面向电脑端）**：[https://37pqj591dkm4itjejqx.traesite.cn](https://37pqj591dkm4itjejqx.traesite.cn)（教师端 / 学生端 / 90 秒自动演示，无需登录与本地环境；V5.1.2 起仅适配电脑浏览器，建议 1280×720 及以上分辨率，小屏下会提示改用电脑访问）
+
+**早期在线演示（v4 请用上方离线版）**：[https://37p0zzmzr5o3967ueen.traesite.cn](https://37p0zzmzr5o3967ueen.traesite.cn)（纯前端静态部署，历史版本保留）
 
 ---
 

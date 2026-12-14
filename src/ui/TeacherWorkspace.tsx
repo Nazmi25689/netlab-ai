@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import ExperimentEditor from './ExperimentEditor';
 import LabCanvas from './LabCanvas';
-import { Badge, Evidence, LinkBox, QrCode, Stat, downloadCsv } from './ClassroomShared';
+import { Badge, Evidence, LinkBox, Stat, downloadCsv } from './ClassroomShared';
 import {
   assignmentStats,
   finalScore,
@@ -59,7 +59,6 @@ export default function TeacherWorkspace({
   const [confirm, setConfirm] = useState('');
   const [form, setForm] = useState({ id: '', name: '', course: '', roster: '' });
   const [invites, setInvites] = useState<{ id: string; list: { name: string; key: string }[] } | null>(null);
-  const [qrName, setQrName] = useState('');
 
   async function run(action: () => Promise<TeacherData | void>, success?: string) {
     if (busy) return;
@@ -135,7 +134,7 @@ export default function TeacherWorkspace({
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.1</span> · 教师工作台
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.2</span> · 教师工作台
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
         {data.expiresAt > 0 && (
@@ -702,38 +701,7 @@ export default function TeacherWorkspace({
                     <LinkBox value={teacherLink || `${origin}#teacher`} label="教师管理链接" />
                   </div>
                 </div>
-                {assignment && (
-                  <div className="rounded-lg border border-line bg-surface p-3">
-                    <h2 className="text-sm font-semibold text-ink">扫码作答</h2>
-                    <p className="mt-1 text-xs text-ink-muted">把二维码发给对应学生，手机扫码即可进入实验。</p>
-                    {(() => {
-                      const list = currentInvites(assignment);
-                      if (!list.length) return <p className="mt-2 text-xs text-ink-faint">该作业还没有生成学生链接。</p>;
-                      const target = list.find((item) => item.name === qrName) ?? list[0];
-                      return (
-                        <>
-                          <label className="mt-2 block text-xs text-ink-muted">
-                            二维码对象
-                            <select
-                              value={target.name}
-                              onChange={(event) => setQrName(event.target.value)}
-                              className="ml-1 rounded border border-line bg-white px-2 py-1 text-xs text-ink"
-                            >
-                              {list.map((item) => (
-                                <option key={item.name} value={item.name}>
-                                  {item.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <div className="mt-2 flex justify-center">
-                            <QrCode text={`${origin}#room=${target.key}`} />
-                          </div>
-                        </>
-                      );
-                    })()}
-                  </div>
-                )}
+
               </section>
             </div>
           )}

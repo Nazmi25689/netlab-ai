@@ -1,5 +1,12 @@
-import { useMemo } from 'react';
-import { Background, BackgroundVariant, ReactFlow, type Edge, type Node } from '@xyflow/react';
+import { useEffect, useMemo, useRef } from 'react';
+import {
+  Background,
+  BackgroundVariant,
+  ReactFlow,
+  type Edge,
+  type Node,
+  type ReactFlowInstance,
+} from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import DeviceNode, { type DeviceNodeData } from './DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './PacketEdge';
@@ -33,6 +40,29 @@ export default function LabCanvas({
   height = '420px',
   ariaLabel = '网络拓扑画布',
 }: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rfRef = useRef<ReactFlowInstance<Node<DeviceNodeData>, Edge> | null>(null);
+  const lastSizeRef = useRef<{ w: number; h: number } | null>(null);
+
+  // 浏览器窗口缩放 / 面板宽度变化后重新 fitView，保证全部设备始终落在画布可视区内。
+  // 该画布是只读展示（禁拖拽、禁滚轮缩放），不会干扰学生主画布的手动缩放与拖动。
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const resizeObserver = new ResizeObserver((entries) => {
+      const { width, height: boxHeight } = entries[0].contentRect;
+      if (width === 0 || boxHeight === 0) return;
+      const last = lastSizeRef.current;
+      lastSizeRef.current = { w: width, h: boxHeight };
+      if (last && last.w === width && last.h === boxHeight) return;
+      // 尺寸真正变化后统一在新帧 fitView，避免连续 resize 事件重复计算
+      window.requestAnimationFrame(() => {
+        void rfRef.current?.fitView({ padding: 0.18 });
+      });
+    });
+    resizeObserver.observe(container);
+    return () => resizeObserver.disconnect();
+  }, []);
   const nodes = useMemo<Node<DeviceNodeData>[]>(
     () =>
       topology.devices.map((device) => ({
@@ -76,7 +106,13 @@ export default function LabCanvas({
   );
 
   return (
-    <div style={{ height }} className="w-full overflow-hidden rounded-lg border border-line bg-canvas" role="group" aria-label={ariaLabel}>
+    <div
+      ref={containerRef}
+      style={{ height }}
+      className="w-full overflow-hidden rounded-lg border border-line bg-canvas"
+      role="group"
+      aria-label={ariaLabel}
+    >
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -90,6 +126,9 @@ export default function LabCanvas({
         zoomOnScroll={false}
         minZoom={0.3}
         maxZoom={1.6}
+        onInit={(instance) => {
+          rfRef.current = instance;
+        }}
         onNodeClick={(_event, node) => onSelect?.(node.id)}
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#CBD5E1" />

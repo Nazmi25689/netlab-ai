@@ -117,11 +117,6 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [showCli, setShowCli] = useState(false);
   const [showAiLab, setShowAiLab] = useState(false);
-  // 窄屏（<1024px）响应式：侧栏改为可折叠，画布始终可见
-  const [isMobile, setIsMobile] = useState<boolean>(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches,
-  );
-  const [mobilePanel, setMobilePanel] = useState<'left' | 'right' | null>(null);
   // 结论是否已揭晓：动画播放完毕前为 false，避免提前剧透
   const [conclusionRevealed, setConclusionRevealed] = useState(false);
   // 最近一次诊断实际使用的源设备 / 目标 IP 与是否命中关卡验收（报告「已通关」判定的唯一依据）
@@ -196,13 +191,6 @@ export default function App() {
     }
   }, [topology, setNodes, setEdges]);
 
-  // 窄屏展开底部面板后画布高度改变，重新容纳完整路径。
-  useEffect(() => {
-    if (!isMobile) return;
-    const frame = window.requestAnimationFrame(() => rfInstanceRef.current?.fitView({ padding: 0.12 }));
-    return () => window.cancelAnimationFrame(frame);
-  }, [isMobile, mobilePanel]);
-
   // 同步设备状态到节点 data
   useEffect(() => {
     setNodes((nds) =>
@@ -249,15 +237,6 @@ export default function App() {
 
   const hashLoadTokenRef = useRef(0);
   const customBaseRef = useRef<SharePayload | null>(initial?.name === 'custom' ? initial : null);
-
-  // 监听视口宽度，驱动窄屏响应式布局
-  useEffect(() => {
-    const mq = window.matchMedia('(max-width: 1023px)');
-    const update = () => setIsMobile(mq.matches);
-    update();
-    mq.addEventListener('change', update);
-    return () => mq.removeEventListener('change', update);
-  }, []);
 
   const clearTourTimers = useCallback(() => {
     tourTimersRef.current.forEach((t) => window.clearTimeout(t));
@@ -403,8 +382,6 @@ export default function App() {
         setPlayingIndex(-1);
         setAnim((prev) => ({ ...prev, packets: {} }));
         setConclusionRevealed(true);
-        // 手机端：动画播完、结论揭晓时自动展开诊断面板，让用户紧接着看到结论与一键修复
-        if (isMobile) setMobilePanel('right');
         // 闯关场景：只有「本次成功诊断的源设备与目标 = 当前场景要求的源目」且诊断期间场景未切换，才授予通关徽章
         const cleared = grantsClearance({
           success: r.success && !examRef.current,
@@ -419,7 +396,7 @@ export default function App() {
       }, interval * (r.steps.length + 1));
       diagTimersRef.current.push(endT);
     },
-    [clearDiagTimers, isMobile, speed],
+    [clearDiagTimers, speed],
   );
 
   // 一键修复并重测
@@ -576,7 +553,6 @@ export default function App() {
     takeOver();
     setSelectedDeviceId(node.id);
     setRightTab('config');
-    if (isMobile) setMobilePanel('right');
     // 盲排考场：点开与故障无关的设备会计入错题画像；本场已通过（成绩定格）后不再记账
     const current = examRef.current;
     if (current && !examSessionRef.current.passedRecorded && !current.faults.some((fault) => fault.deviceId === node.id)) {
@@ -586,7 +562,7 @@ export default function App() {
         dimension: dimensionOfFaultKind(current.faults[0]?.kind ?? ''),
       });
     }
-  }, [takeOver, isMobile]);
+  }, [takeOver]);
 
   const selectedDevice = useMemo(
     () => topology.devices.find((d) => d.id === selectedDeviceId) ?? null,
@@ -818,10 +794,9 @@ export default function App() {
       if (!targetId) return;
       setSelectedDeviceId(targetId);
       setRightTab('config');
-      if (isMobile) setMobilePanel('right');
       setPendingCli({ id: Date.now(), huawei, cisco });
     },
-    [isMobile, selectedDeviceId, srcDeviceId, takeOver],
+    [selectedDeviceId, srcDeviceId, takeOver],
   );
 
   // AI 幻觉猎手作答：答对记成功，答错自动记入错题本
@@ -950,7 +925,6 @@ export default function App() {
         setTopology(cutTopo);
         setSelectedDeviceId('r1');
         setRightTab('config');
-        if (isMobile) setMobilePanel('right');
       }, 500);
       later(() => {
         runDiagnosis(cutTopo, ospf.srcDeviceId, ospf.dstIp);
@@ -961,7 +935,6 @@ export default function App() {
     later(() => {
       setTourIdx(3);
       setRightTab('review');
-      if (isMobile) setMobilePanel('right');
       let target: ConfigReviewIssue | undefined;
       later(() => {
         const topo = topologyRef.current;
@@ -1013,12 +986,11 @@ export default function App() {
     later(() => {
       finishTour();
     }, 62000);
-  }, [finishTour, isMobile, runDiagnosis]);
+  }, [finishTour, runDiagnosis]);
 
   const progressPct = tourActive && tourIdx >= 0 ? Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100) : 0;
 
   function openCanvas() {
-    setMobilePanel(null);
     go('canvas');
   }
   function moveHistory(delta: 1 | -1) {
@@ -1070,11 +1042,9 @@ export default function App() {
           if (action === 'tour') { startTour(); return; }
           if (action === 'exam') {
             if (!examOn) startExam(examCount);
-            if (isMobile) setMobilePanel('left');
             return;
           }
           if (action === 'resume' && examOn) {
-            if (isMobile) setMobilePanel('left');
             return;
           }
           const saved = action === 'free' ? canvas.freeDraft : draft;
@@ -1085,7 +1055,6 @@ export default function App() {
             }
           } else {
             loadCustomTopology({ v: 1, topology: { devices: [], links: [] } });
-            if (isMobile) setMobilePanel('left');
           }
         }} />
       {overlays}
@@ -1099,7 +1068,7 @@ export default function App() {
           <button className="flex items-center gap-1 rounded bg-brand px-2 py-1 text-xs text-white" onClick={() => { takeOver(); go('home'); }}><House size={14}/>首页</button>
           <span className="text-sm font-semibold whitespace-nowrap">NetLab AI</span>
           <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
-            v5.1.1
+            v5.1.2
           </span>
         </div>
 
@@ -1232,27 +1201,14 @@ export default function App() {
         </div>
       )}
 
-      <div className={`flex min-h-0 flex-1 ${isMobile ? 'flex-col overflow-y-auto' : 'overflow-hidden'}`}>
-        {/* 移动端侧栏切换工具栏 */}
-        {isMobile && (
-          <div className="flex shrink-0 gap-1.5 border-b border-line bg-surface p-2">
-            <button
-              onClick={() => { takeOver(); setMobilePanel((p) => (p === 'left' ? null : 'left')); }}
-              className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'left' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
-            >
-              添加设备 / 拓扑
-            </button>
-            <button
-              onClick={() => { takeOver(); setMobilePanel((p) => (p === 'right' ? null : 'right')); }}
-              className={`flex-1 rounded border px-2 py-1.5 text-xs font-semibold ${mobilePanel === 'right' ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-white text-ink-muted'}`}
-            >
-              诊断 / 配置 / 审查
-            </button>
-          </div>
-        )}
+      {/* 小屏提示：不封锁移动设备访问，但提示完整实验体验建议使用电脑浏览器 */}
+      <div className="border-b border-warn bg-warn-soft px-3 py-1.5 text-[11px] text-ink sm:hidden">
+        为获得完整实验体验，建议使用电脑浏览器访问。
+      </div>
 
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* 左侧栏 */}
-        <aside className={`${!isMobile || mobilePanel === 'left' ? 'flex flex-col [&>div]:shrink-0' : 'hidden'} gap-3 border-line bg-surface ${isMobile ? 'max-h-[45vh] min-h-[200px] w-full overflow-y-auto border-b p-3' : 'w-[220px] shrink-0 overflow-y-auto border-r p-3'}`}>
+        <aside className="flex w-[220px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-line bg-surface p-3 [&>div]:shrink-0">
           <div>
             <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">添加设备</div>
             <div className="grid grid-cols-2 gap-1.5">
@@ -1455,7 +1411,7 @@ export default function App() {
         </aside>
 
         {/* 中间画布 */}
-        <main className={`relative flex-1 overflow-hidden ${isMobile ? 'min-h-[120px]' : ''}`}>
+        <main className="relative min-w-0 flex-1 overflow-hidden">
           <ReactFlow
             nodes={nodes as unknown as Node[]}
             edges={edges}
@@ -1485,7 +1441,7 @@ export default function App() {
         </main>
 
         {/* 右侧面板 */}
-        <aside className={`${!isMobile || mobilePanel === 'right' ? 'flex flex-col' : 'hidden'} border-line bg-surface ${isMobile ? 'h-[45vh] min-h-[230px] w-full shrink-0 border-t' : 'w-[340px] shrink-0 border-l'}`}>
+        <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface">
           <div className="flex border-b border-line">
             <button
               onClick={() => { takeOver(); setRightTab('diag'); }}

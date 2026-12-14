@@ -89,7 +89,8 @@ const url = require('url').pathToFileURL(require('path').resolve(process.argv[2]
     await p.getByText(/阶梯提示（每次/).waitFor();
     await click('首页');
     await home();
-    for (const width of [320, 390, 768, 1440]) {
+    // 桌面窗口缩放与分屏档位（V5.1.2 起不再为手机/平板做专项适配）
+    for (const width of [640, 768, 1024, 1440, 1920]) {
       await p.setViewportSize({width,height:844});
       assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }

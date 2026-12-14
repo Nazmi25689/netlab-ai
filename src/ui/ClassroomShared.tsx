@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { CheckCircle2, Copy, XCircle } from 'lucide-react';
-import { qrPath } from '../engine/qr';
 import type { GradeResult } from '../engine/classroom';
 
 /** 分项得分与验证证据 */
@@ -34,26 +33,6 @@ export function Stat({ label, value, hint }: { label: string; value: string | nu
       <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-ink">{value}</div>
       {hint && <div className="text-[10px] text-ink-faint">{hint}</div>}
     </div>
-  );
-}
-
-/** 扫码进入：把作答链接渲染成二维码 */
-export function QrCode({ text, size = 148 }: { text: string; size?: number }) {
-  const { size: modules, path } = qrPath(text);
-  // 四周留 4 个模块的静区，保证手机扫码识别率
-  const quiet = 4;
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={`-${quiet} -${quiet} ${modules + quiet * 2} ${modules + quiet * 2}`}
-      role="img"
-      aria-label="作答链接二维码"
-      className="rounded border border-line bg-white"
-    >
-      <rect x={-quiet} y={-quiet} width={modules + quiet * 2} height={modules + quiet * 2} fill="#FFFFFF" />
-      <path d={path} fill="#0F172A" />
-    </svg>
   );
 }
 

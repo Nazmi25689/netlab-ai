@@ -81,7 +81,8 @@ const { chromium } = require('playwright-core'),
     assert.match(await find(), /复制补丁/);
     await txt.fill(r3);
     assert.doesNotMatch(await find(), /复制补丁/);
-    for (const width of [390, 1440]) {
+    // 桌面窗口缩放与分屏档位（V5.1.2 起不再为手机/平板做专项适配）
+    for (const width of [640, 1024, 1440]) {
       await p.setViewportSize({ width, height: 850 });
       for (const t of ['配置练习', '思科排错', '全网验收', '连线与导出']) {
         await click(t);

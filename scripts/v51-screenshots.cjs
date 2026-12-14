@@ -9,7 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 
-const out = path.resolve('docs/v5.1/screenshots');
+// 版本化输出目录：V5.1.2 截图与 V5.1.1 旧截图并存，方便前后对比
+const out = path.resolve('docs/v5.1/screenshots/v512');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'netlab-shots-'));
 let child;
 let host;
@@ -61,7 +62,7 @@ async function stop() {
     await teacher.getByRole('button', { name: '发布到班级' }).click();
     await teacher.getByText('已发布').first().waitFor();
     await teacher.getByText('教师管理链接').waitFor();
-    await shot(teacher, '04-联机发布与二维码.png');
+    await shot(teacher, '04-联机发布与专属链接.png');
 
     const studentLink = await teacher.getByLabel('学生 01 专属链接').inputValue();
     await student.goto(studentLink);
@@ -97,15 +98,11 @@ async function stop() {
     await teacher.getByText(/第 2 \/ 6 步/).waitFor();
     await shot(teacher, '11-90秒自动演示.png');
 
-    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    mobile.setDefaultTimeout(15000);
-    await mobile.goto(host + '/#teacher');
-    await mobile.getByText('教师工作台').first().waitFor();
-    await mobile.screenshot({ path: path.join(out, '12-移动端教师工作台.png') });
-    await mobile.goto(studentLink);
-    await mobile.getByText('实验要求').waitFor();
-    await mobile.screenshot({ path: path.join(out, '13-移动端学生实验.png') });
-    await mobile.close();
+    // 桌面重点分辨率（1280×720 与 1920×1080）
+    await teacher.setViewportSize({ width: 1280, height: 720 });
+    await teacher.screenshot({ path: path.join(out, '12-教师工作台-1280x720.png') });
+    await teacher.setViewportSize({ width: 1920, height: 1080 });
+    await teacher.screenshot({ path: path.join(out, '13-教师工作台-1920x1080.png') });
 
     console.log('截图已保存到 ' + out);
   } finally {
