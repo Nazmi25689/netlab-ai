@@ -109,3 +109,47 @@ TRAE 已有 8 种模板，参考目录为早期实现，未覆盖。发现时长
 3. 全量测试通过：327/327 单测、tsc、build、build:server、offline、test:preview 三组、test:online、部署包解压独立启动（health 5.1.1）。
 4. GitHub：提交 56472ba；feature 推送 + main 快进合并；标签 v5.1.1→56472ba；v5.0.0/v5.1.0 保留；未发 Release。
 5. 云端：原 V5.1 站点数据在实例 TMPDIR 且无导出接口、无法可恢复备份 → 新建独立站点 37pqj591dkm4itjejqx（https://37pqj591dkm4itjejqx.traesite.cn），未覆盖原站点；云端 19 项验收全过（详见 test-report 第 7 节与 交接档案/2026-12-15-V5.1.1-发布记录.md）。
+
+## 2026-12-15 · V5.1.2 电脑端体验优化版发布（TRAE 执行）
+
+### 定位调整与开发边界
+
+- 产品定位改为「面向电脑端的智慧网络实验教学平台」，聚焦参赛展示、评委体验与电脑端实验教学。
+- 取消长期云存储开发计划：不接外部云数据库、不买云服务器、不做正式注册登录/实名认证/长期备份；
+  保留 Node.js 后端 + 临时文件存储、24 小时体验工作区与过期清理、`NETLAB_STORE_MODULE` 扩展接口（未重构）。
+- 明确提示体验数据有效期与重部署清空限制（README、部署指南第 4 节）。
+
+### 删除（真实删除清单）
+
+| 内容 | 说明 |
+| --- | --- |
+| `src/engine/qr.ts` + `src/engine/__tests__/qr.test.ts` | 二维码引擎与 3 项单测 |
+| `qrcode-generator@2.0.4` | `npm uninstall`，package.json 与 lock 同步 |
+| `ClassroomShared.tsx` 的 `QrCode` 组件 | 学生端扫码作答 |
+| `TeacherWorkspace.tsx` 扫码区块与 `qrName` state | 教师端「扫码作答」宣传区块 |
+| `App.tsx` 的 `isMobile`/`mobilePanel` | 约 20 处移动端分支与移动端侧栏工具栏 |
+| `classroom-smoke.cjs` 390×844 / 768×1024 断言 | 移动端专项冒烟 |
+| `v51-screenshots.cjs` 12/13 移动端截图项 | 改为 1280×720 与 1920×1080 教师工作台 |
+
+保留：教师管理链接、学生专属链接与一键复制；桌面窗口缩放/分屏/多分辨率适配；小屏仅提示
+「为获得完整实验体验，建议使用电脑浏览器访问」（`sm:hidden` 提示条，不封锁访问）。
+
+### 电脑端体验优化
+
+1. 布局固定桌面三栏（左 220px / 右 340px / 画布 flex-1 min-w-0），拓扑画布充分利用可用空间。
+2. **修复演示画布窗口变化后设备超出画布**：`LabCanvas` 保存 React Flow 实例，
+   `ResizeObserver` 监听容器尺寸变化后 `requestAnimationFrame(() => fitView({ padding: 0.18 }))` 重新适配；
+   仅作用于只读展示画布，不影响学生主画布手动缩放/拖动。
+3. 版本号 5.1.2 全量替换：package.json/lock、server health、index.html 标题、7 处界面徽章、
+   `pack-trae.mjs` 压缩包名（NetLab-AI-V5.1.2-TRAE.zip）。
+
+### 测试与发布
+
+- `npm test` 324/324（327 项减去随二维码删除的 3 项；核心教学测试标准未降低）、tsc、build、
+  build:server、offline、test:preview 三组、test:online、pack:trae 全部通过；
+  部署包解压独立启动 health 返回 5.1.2。
+- GitHub：提交 1c9444a + 47c6c55；feature/v5.1.2 推送、main 快进合并；标签 v5.1.2→47c6c55；
+  历史标签全保留、无 force push、未发 Release。
+- 云端：新建独立站点 37pqrsspy6dca1rl53q（https://37pqrsspy6dca1rl53q.traesite.cn），
+  线上 30 项真实验收全过（test-report 第 8 节）；V5.1.1/V5.1.0/V5.0 站点未动。
+- 详见 交接档案/2026-12-15-V5.1.2-发布记录.md。

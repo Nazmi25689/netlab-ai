@@ -151,3 +151,22 @@ node scripts/v51-screenshots.cjs   # 重新采集 docs/v5.1/screenshots 真实�
 - 部署后 19 项线上验收全过（见 `test-report.md` 第 7 节）。
 - 新旧站点并存：旧地址提供 V5.1.0，新地址提供 V5.1.1；后续如需回收旧站点须先经用户确认。
 - 新版本特色：`#student` 公开样例免教师；`#room=` 专属链接首次打开即开始本人计时，刷新/重交不重置；超时后服务端拒收。
+
+### 7.6 V5.1.2 独立站点部署（2026-12-15）
+
+| 项 | 值 |
+| --- | --- |
+| 站点名称 | NetLab AI V5.1.2 电脑端体验优化版 |
+| 站点 ID / 地址 | `37pqrsspy6dca1rl53q` / https://37pqrsspy6dca1rl53q.traesite.cn |
+| 可见范围 | 所有人可见（public） |
+| 部署 ID | `dep_6b20222e5201b05a7f20e289`（成功，release online） |
+
+- 适配器与 7.2 节一致：`runtime.environment.PORT=8000` + `run.sh` 保底、输出目录 `app/`、零外部依赖、Node.js 20。
+- 部署后线上 30 项真实验收全过（见 `test-report.md` 第 8 节）。
+- 站点矩阵（全部在线、互不影响）：
+  - V5.1.2（本轮）：https://37pqrsspy6dca1rl53q.traesite.cn
+  - V5.1.1：https://37pqj591dkm4itjejqx.traesite.cn
+  - V5.1.0：https://37pqa9rguzryh88k6nk.traesite.cn
+  - V5.0 静态站 ×2：37p0zzmzr5o3967ueen / 37p0zzic64vscslovwt
+- V5.1.2 为电脑端定位：移除扫码二维码与移动端专项布局；小屏仅提示建议电脑浏览器访问。
+- 数据边界与第 4 节一致：体验数据 24 小时有效，重部署不保证保留；不接入外部数据库（按定位刻意保留现状）。
