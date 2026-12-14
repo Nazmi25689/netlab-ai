@@ -324,7 +324,7 @@ export function CampusLab({ close, backText = '返回画布' }: { close: () => v
                 <p>需要完整配置才能比较。请先在对应设备执行 show running-config，再补充接口状态。</p>
               ) : list.length === 0 ? (
                 <p>
-                  <CheckCircle2 color="#098269" /> 本机参考项未发现缺失。请继续检查运行状态与回程。
+                  <CheckCircle2 color="#047857" /> 本机参考项未发现缺失。请继续检查运行状态与回程。
                 </p>
               ) : (
                 list.map((f, i) => (

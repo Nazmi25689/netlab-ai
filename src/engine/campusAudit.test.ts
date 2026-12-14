@@ -64,6 +64,18 @@ describe('campus IOS lab', () => {
     expect(validPlan('200.10', { ...ports, 'R2-R3': ports['R2-R1'] })).toBe(false);
     expect(validPlan('200.10', { ...ports, 'R2-R3': 'Serial1/0\nend' })).toBe(false);
   });
+  it('keeps the NAT boundary at R3 for private prefixes', () => {
+    for (const prefix of ['10.1', '172.16', '192.168']) {
+      const ref = plan(prefix, ports).configs;
+      const { tests } = simulate(ref, ref, prefix);
+      expect(tests.every((t) => t.ping?.success), prefix).toBe(true);
+      const broken = { ...ref, R3: ref.R3.replace(' ip nat outside\n', '') };
+      expect(simulate(ref, broken, prefix).tests.every((t) => !t.ping), prefix).toBe(true);
+    }
+    const map = { ...ports, 'R3-R4': 'GigabitEthernet0/2' };
+    const ref = plan('10.1', map).configs;
+    expect(simulate(ref, ref, '10.1', map).tests.every((t) => t.ping?.success)).toBe(true);
+  });
 });
 
 it('reports observed translations separately from configuration checks', () => {
@@ -75,6 +87,19 @@ it('reports observed translations separately from configuration checks', () => {
 it('withholds a patch when the pasted device is different', () => {
   const raw = configs.R3.replace('hostname R3', 'hostname R2').replace('ip nat outside', '');
   expect(audit('R3', configs.R3, raw, true).every((f) => !f.fix)).toBe(true);
+});
+it('accepts lowercase and privilege username forms for CHAP', () => {
+  const R4 = configs.R4.replace('username R5 password LabChap42', 'username r5 privilege 15 password LabChap42');
+  const R5 = configs.R5.replace('username R4 password LabChap42', 'username r4 privilege 15 password LabChap42');
+  const { tests } = run({ R4, R5 });
+  expect(tests.every((t) => t.ping?.success)).toBe(true);
+  const bad = R5.replace('LabChap42', 'changed');
+  expect(run({ R4, R5: bad }).tests.every((t) => !t.ping)).toBe(true);
+});
+it('keeps the username skeleton when redacting privilege secrets', () => {
+  const raw = redact(configs.R4.replace('username R5 password LabChap42', 'username R5 privilege 15 password 7 030752180500'));
+  expect(raw).toContain('username R5 privilege 15 password [已隐藏]');
+  expect(audit('R4', configs.R4, raw, true)).toEqual([]);
 });
 
 describe('IOS 采集与路径回归', () => {

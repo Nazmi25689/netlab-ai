@@ -3,13 +3,14 @@
   inset: 0;
   overflow: auto;
   z-index: 9999;
-  background: #f0f4f9;
-  color: #132b49;
+  background: #f8fafc;
+  color: #0f172a;
   font-size: 14px;
 }
 .campus header {
-  background: #112944;
-  color: white;
+  background: #ffffff;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
 }
 .campus header div,
 .campus main {
@@ -39,34 +40,34 @@
 .campus footer,
 .campus p {
   font-size: 13px;
-  color: #536982;
+  color: #475569;
 }
 .campus header small {
-  color: #87caff;
+  color: #94a3b8;
 }
 .campus header button {
   margin-left: auto;
-  color: #fff;
-  background: #1e405f;
-  border-color: #45617d;
+  color: #475569;
+  background: #ffffff;
+  border-color: #e2e8f0;
 }
 .campus button,
 .campus input,
 .campus select {
   padding: 7px 13px;
-  border-radius: 7px;
+  border-radius: 6px;
   background: white;
   font-weight: 500;
   font-size: 13px;
-  border: 1px solid #cfdae6;
+  border: 1px solid #e2e8f0;
 }
 .campus button:disabled {
   cursor: default;
   opacity: 0.65;
 }
 .campus button:enabled:hover {
-  background: #e4eeff;
-  color: #164ebe;
+  background: #eff6ff;
+  color: #2563eb;
 }
 .campus .labTitle,
 .campus .bar,
@@ -80,16 +81,17 @@
 .campus h1 {
   font-size: 25px;
   font-weight: 700;
+  color: #0f172a;
 }
 .campus .on,
 .campus .primary {
-  background: #195ad2;
+  background: #2563eb;
   color: white;
-  border-color: #195ad2;
+  border-color: #2563eb;
 }
 .campus section {
-  border-radius: 12px;
-  border: 1px solid #d7e1ed;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
   background: white;
   padding: 20px;
   min-width: 0;
@@ -97,9 +99,12 @@
 .campus .route {
   padding: 13px 22px;
 }
-.campus strong,
+.campus strong {
+  color: #0f172a;
+  font-weight: 600;
+}
 .campus h3 {
-  color: #ad431b;
+  color: #b45309;
   font-weight: 600;
 }
 .campus .hops,
@@ -115,28 +120,29 @@
 }
 .campus .hops > div {
   flex: 1;
-  color: #a1b3c9;
+  color: #94a3b8;
 }
 .campus .hops > div:first-child {
   flex: 0;
 }
 .campus .hops button {
-  color: #21456c;
-  background: #f1f6fc;
+  color: #475569;
+  background: #f8fafc;
   width: 78px;
   flex-direction: column;
   gap: 3px;
   font-weight: 700;
-  border: 1px solid transparent;
+  border: 1px solid #e2e8f0;
 }
 .campus .hops .chosen {
-  background: #e4eeff;
-  color: #154eb6;
-  border-color: #4880e0;
+  background: #eff6ff;
+  color: #2563eb;
+  border-color: #2563eb;
 }
 .campus .hops .warn {
-  color: #ab3515;
-  background: #fff1ea;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #ef4444;
 }
 .campus .legend {
   gap: 5px;
@@ -146,15 +152,16 @@
 }
 .campus .legend span {
   flex: 1;
-  border-top: 3px solid #5b8ad9;
+  border-top: 3px solid #94a3b8;
   text-align: center;
   padding-top: 5px;
 }
 .campus .legend span:first-child {
   flex: 2;
+  border-color: #2563eb;
 }
 .campus .legend span:nth-child(even) {
-  border-color: #22a895;
+  border-color: #10b981;
 }
 .campus .devices {
   margin: 15px 0;
@@ -181,18 +188,22 @@
     14px/1.55 Consolas,
     monospace;
   overflow: auto;
-  background: #eef3fa;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
   margin: 10px 0 16px;
   white-space: pre;
 }
+/* 嵌入式 CLI 屏幕区：唯一允许使用的深色石板底 */
 .campus textarea {
-  background: #10273f;
-  color: #e2f2ff;
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #e2e8f0;
   height: 340px;
   tab-size: 2;
 }
 .campus article {
-  border-top: 1px solid #dde5ef;
+  border-top: 1px solid #e2e8f0;
   margin-top: 14px;
 }
 .campus .row {
@@ -201,6 +212,7 @@
 }
 .campus footer {
   padding: 18px 0;
+  color: #94a3b8;
 }
 @media (max-width: 900px) {
   .campus .columns {
@@ -229,6 +241,7 @@
   .campus {
     position: static;
     overflow: visible;
+    background: #ffffff;
   }
   .campus .columns {
     display: block;

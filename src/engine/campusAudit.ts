@@ -16,7 +16,8 @@ const clean = (s: string) =>
     .toLowerCase();
 export function redact(raw: string) {
   return raw.replace(/^.*\b(?:password|secret|community|key-string|pre-shared-key)\b.*$/gim, (line) => {
-    const user = line.match(/^\s*username\s+\S+\s+(?:password|secret)\b/i);
+    // 保留 username 骨架（含 privilege 形式），避免 CHAP 检查把已脱敏行当作缺失
+    const user = line.match(/^\s*username\s+\S+(?:\s+privilege\s+\d+)?\s+(?:password|secret)\b/i);
     return user ? user[0] + ' [已隐藏]' : '! [已隐藏]';
   });
 }
@@ -106,7 +107,7 @@ export function audit(device: string, expected: string, raw: string, live = fals
       continue;
     else if (c.startsWith('username ')) {
       const user = actual.find((x) => clean(x.cmd).startsWith(c.split(' ').slice(0, 2).join(' ') + ' '));
-      if (user && (live || /^username \S+ password \S+$/.test(user.cmd))) continue;
+      if (user && (live || /^username \S+(?: privilege \d+)? password \S+$/.test(user.cmd))) continue;
       reason = '请核对对端主机名和两端 CHAP 共享口令';
       fix = '';
     } else if (!cmd) {
@@ -183,7 +184,10 @@ export function simulate(reference: Table, current: Table, prefix: string, map =
     has('R3', '', 'ip route 0.0.0.0 0.0.0.0 ' + prefix + '.255.2');
   const peerKey = (d: string, p: string) =>
     rows[d]
-      .find((x) => x.cmd.startsWith('username ' + p + ' password '))
+      // IOS 命令不区分大小写；兼容 privilege 形式。口令本身区分大小写，取原值比较
+      .find((x) =>
+        clean(x.cmd).match(new RegExp('^username ' + p.toLowerCase() + '(?: privilege \\d+)? password ')),
+      )
       ?.cmd.split(' ')
       .at(-1);
   const key = peerKey('R4', 'R5');
@@ -252,6 +256,10 @@ export function simulate(reference: Table, current: Table, prefix: string, map =
   edge.natRequirement = { egressInterface: 'G0/1', aclSrcCidr: prefix + '.0.0/16' };
   if (!issues.some((x) => x.device === 'R3' && /nat|access-list/i.test(x.cmd)))
     edge.natOutbound = { ...edge.natRequirement };
+  // NAT 边界固定在 R3：R4/R5 只做三层转发，不再按 RFC1918 推断二次 NAT。
+  // 否则改用 10.x / 172.16.x / 192.168.x 等私网前缀时，R3 PAT 后的地址仍被判为私网源而在 R4 被误拦。
+  for (const id of ['r4', 'r5'])
+    device(id).natRequirement = { egressInterface: '', aclSrcCidr: '0.0.0.0/32' };
   const excluded = exclusions(rows.R1.filter((x) => !x.head).map((x) => x.cmd));
   const exhausted: Finding[] = [];
   const assigned = new Set<string>();
