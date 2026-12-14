@@ -50,7 +50,7 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
         <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
           <path d="M20 7 7 31 33 31Z" fill="none" stroke="#2563EB" strokeWidth="4"/>
           <circle cx="20" cy="7" r="6" fill="#10B981"/><circle cx="7" cy="31" r="6" fill="#2563EB"/><circle cx="33" cy="31" r="6" fill="#94A3B8"/>
-        </svg>NetLab AI <small className="text-xs tracking-normal text-brand">v5.1.3</small>
+        </svg>NetLab AI <small className="text-xs tracking-normal text-brand">v5.2.0</small>
       </button>
       <button aria-label="使用帮助" title="使用帮助" onClick={() => go('help')}><CircleHelp/></button>
       <button aria-label="设置" title="设置" onClick={() => go('settings')}><Settings/></button>

@@ -85,7 +85,7 @@ export default function DemoTour({ onExit }: Props) {
   return (
     <div className="mx-auto w-full max-w-[1200px] px-3 py-3">
       <header className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2">
-        <strong className="text-sm text-ink">NetLab AI v5.1.3 · 90 秒评委自动演示</strong>
+        <strong className="text-sm text-ink">NetLab AI v5.2.0 · 90 秒评委自动演示</strong>
         <Badge tone="warn">独立演示数据 · 不写入任何真实作业与学习记录</Badge>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button

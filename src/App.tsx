@@ -1072,7 +1072,7 @@ export default function App() {
           <button className="flex items-center gap-1 rounded bg-brand px-2 py-1 text-xs text-white" onClick={() => { takeOver(); go('home'); }}><House size={14}/>首页</button>
           <span className="text-sm font-semibold whitespace-nowrap">NetLab AI</span>
           <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
-            v5.1.3
+            v5.2.0
           </span>
         </div>
 

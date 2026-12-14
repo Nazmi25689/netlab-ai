@@ -134,7 +134,7 @@ export default function TeacherWorkspace({
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.3</span> · 教师工作台
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.2.0</span> · 教师工作台
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
         {data.expiresAt > 0 && (

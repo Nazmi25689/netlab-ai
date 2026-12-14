@@ -194,7 +194,7 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '退出演示' }).click();
     await teacher.getByText('今天想学习什么？').waitFor();
 
-    // 首页三个主入口（V5.1.3）
+    // 首页三个主入口（V5.2.0）
     await teacher.getByRole('button', { name: /教师工作台/ }).click();
     await teacher.getByText('教师工作台').first().waitFor();
 
