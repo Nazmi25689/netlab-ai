@@ -11,7 +11,7 @@ const { chromium } = require('playwright-core'),
     const url = require('url').pathToFileURL(require('path').resolve(process.argv[2] || 'dist', 'NetLab-AI-v5.html')).href;
     await p.context().setOffline(true);
     await p.goto(url + '#canvas');
-    await p.getByText('⑩ 思科实训', { exact: true }).waitFor();
+    await p.getByText('校园网实训', { exact: true }).waitFor();
     const lab = p.locator('.campus');
     const go = async (hash) =>
       p.evaluate((h) => {

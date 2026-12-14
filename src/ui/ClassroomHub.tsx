@@ -20,7 +20,7 @@ import {
  * - room=<学生密钥>                学生专属作答链接
  * - demo                          90 秒评委自动演示
  */
-export default function ClassroomHub({ entry }: { entry: string }) {
+export default function ClassroomHub({ entry, onStart }: { entry: string; onStart?: (action: 'profile') => void }) {
   const [store, setStore] = useState<ClassroomStore>();
   const [teacherKey, setTeacherKey] = useState('');
   const [error, setError] = useState('');
@@ -83,7 +83,7 @@ export default function ClassroomHub({ entry }: { entry: string }) {
     return <div className="mx-auto max-w-xl px-3 py-10 text-center text-xs text-ink-muted">正在准备教学环境…</div>;
   }
 
-  if (entry === 'student') return <StudentHub store={store} onHome={() => go('home')} />;
+  if (entry === 'student') return <StudentHub store={store} onHome={() => go('home')} onStart={onStart} />;
   if (entry.startsWith('room='))
     return <StudentHub store={store} roomKey={entry.slice('room='.length)} onHome={() => go('home')} />;
   return <TeacherWorkspace store={store} teacherKey={teacherKey} onHome={() => go('home')} />;

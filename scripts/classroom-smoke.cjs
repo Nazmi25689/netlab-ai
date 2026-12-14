@@ -194,8 +194,8 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '退出演示' }).click();
     await teacher.getByText('今天想学习什么？').waitFor();
 
-    // 首页三个快捷入口
-    await teacher.getByRole('button', { name: /教师体验/ }).click();
+    // 首页三个主入口（V5.1.3）
+    await teacher.getByRole('button', { name: /教师工作台/ }).click();
     await teacher.getByText('教师工作台').first().waitFor();
 
     console.log('classroom smoke: 建班、出题、发布、学生作答、服务端评分、教师复核、离线演示、90 秒演示、桌面多分辨率与演示画布重适配全部通过');

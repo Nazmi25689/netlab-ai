@@ -1,18 +1,41 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Play } from 'lucide-react';
+import { ArrowLeft, GraduationCap, Play } from 'lucide-react';
 import StudentLab from './StudentLab';
 import { Badge, Stat } from './ClassroomShared';
 import { assignmentClassId, type ClassroomStore, type StudentSession, type TeacherData } from '../engine/classroomStore';
 import type { Work } from '../engine/classroom';
+import { go } from './LearningHome';
 
 type Props = {
   store: ClassroomStore;
   onHome: () => void;
   /** 联机模式下学生专属链接里的密钥 */
   roomKey?: string;
+  /** 打开学习中心（错题画像，含错题与成绩） */
+  onStart?: (action: 'profile') => void;
 };
 
-export default function StudentHub({ store, onHome, roomKey }: Props) {
+/** 学生学习导航：整合课程学习 / 厂商实训 / 故障挑战 / 学习中心（专属链接直达实验时不显示） */
+function LearnNav({ onStart }: { onStart?: (action: 'profile') => void }) {
+  const item = 'rounded border border-line bg-white px-2.5 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand';
+  return (
+    <nav
+      aria-label="学习导航"
+      className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2"
+    >
+      <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+        <GraduationCap size={13} />
+        学习导航
+      </span>
+      <button type="button" className={item} onClick={() => go('courses')}>课程学习</button>
+      <button type="button" className={item} onClick={() => go('vendors')}>厂商实训</button>
+      <button type="button" className={item} onClick={() => go('challenge')}>故障挑战</button>
+      <button type="button" className={item} onClick={() => onStart?.('profile')}>学习中心 · 错题与成绩</button>
+    </nav>
+  );
+}
+
+export default function StudentHub({ store, onHome, roomKey, onStart }: Props) {
   const [data, setData] = useState<TeacherData>({ classes: [], assignments: [], expiresAt: 0 });
   const [session, setSession] = useState<StudentSession>();
   const [classId, setClassId] = useState('');
@@ -103,10 +126,12 @@ export default function StudentHub({ store, onHome, roomKey }: Props) {
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.2</span> · 学生作业
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.3</span> · 学生作业
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
       </header>
+
+      {!roomKey && <LearnNav onStart={onStart} />}
 
       {!roomKey && store.kind === 'demo' && (
         <p className="mb-2 text-xs text-ink-muted">这里可独立试做样例。正式提交班级作业，请打开老师发给你的专属链接。</p>

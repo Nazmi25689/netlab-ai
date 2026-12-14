@@ -17,7 +17,7 @@ import {
   type ReactFlowInstance,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X, Lightbulb, Wrench, CheckCircle2, GraduationCap } from 'lucide-react';
+import { Play, RotateCcw, Download, Monitor, Network, Router, Server, Sparkles, Award, Clapperboard, Square, X, Lightbulb, Wrench, CheckCircle2, GraduationCap, Crosshair } from 'lucide-react';
 
 import DeviceNode, { type DeviceNodeData } from './ui/DeviceNode';
 import PacketEdge, { type PacketEdgeData } from './ui/PacketEdge';
@@ -104,7 +104,6 @@ const TOUR_STEPS: TourStep[] = [
 export default function App() {
   const [page, setPage] = useState(currentPage);
   const [speed, setSpeed] = useState(600);
-  const [lab, setLab] = useState(false);
   const [initial] = useState(() => readDraft());
   const [topology, setTopology] = useState<Topology>(initial?.topology ?? DEFAULT_PRESET.topology);
   const [demoCanvas, setDemoCanvas] = useState(false);
@@ -716,7 +715,6 @@ export default function App() {
       const hash = window.location.hash;
       const next = currentPage();
       setPage(next);
-      setLab(false);
       if (next !== 'canvas') {
         navigation.current.takeOver();
         setShowCli(false);
@@ -1068,7 +1066,7 @@ export default function App() {
           <button className="flex items-center gap-1 rounded bg-brand px-2 py-1 text-xs text-white" onClick={() => { takeOver(); go('home'); }}><House size={14}/>首页</button>
           <span className="text-sm font-semibold whitespace-nowrap">NetLab AI</span>
           <span className="rounded border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-ink-faint">
-            v5.1.2
+            v5.1.3
           </span>
         </div>
 
@@ -1098,8 +1096,8 @@ export default function App() {
           <option value="custom">✨ AI / 自定义拓扑</option>
         </select>
 
-        <button className="rounded bg-blue-600 px-2 py-1 text-xs text-white" onClick={() => { takeOver(); setLab(true); }}>⑩ 思科实训</button>
-        {lab && <CampusLab close={() => setLab(false)} />}
+        <button className="rounded border border-line bg-white px-2 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand" onClick={() => { takeOver(); go('campus'); }}>校园网实训</button>
+        <button className="rounded border border-line bg-white px-2 py-1 text-xs text-ink-muted hover:border-brand hover:text-brand" onClick={() => { takeOver(); go('cisco', 'canvas'); }}>Packet Tracer</button>
         <button aria-label="撤销" title="撤销" disabled={!canvas.canUndo} className="p-1 disabled:opacity-30" onClick={() => moveHistory(-1)}><Undo2 size={16}/></button>
         <button aria-label="重做" title="重做" disabled={!canvas.canRedo} className="p-1 disabled:opacity-30" onClick={() => moveHistory(1)}><Redo2 size={16}/></button>
         {demoCanvas && !tourActive && <button className="text-xs text-brand" onClick={() => setDemoCanvas(false)}>保存演示画布</button>}
@@ -1122,10 +1120,10 @@ export default function App() {
           ) : (
             <button
               onClick={startTour}
-              title="6 步高光串演，约 1 分钟；期间手动操作会自动接管"
+              title="6 步操作教程，约 1 分钟；期间手动操作会自动接管"
               className="flex items-center gap-1.5 whitespace-nowrap rounded border border-warn bg-warn-soft px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-warn hover:text-white"
             >
-              <Clapperboard size={12} /> 60 秒体验
+              <Clapperboard size={12} /> 60 秒操作教程
             </button>
           )}
           <button
@@ -1133,6 +1131,13 @@ export default function App() {
             className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-brand-soft px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-hover hover:text-white"
           >
             <Sparkles size={12} /> AI 建网验真
+          </button>
+          <button
+            onClick={() => { takeOver(); setAiLabAutoRun(false); setAiLabTab('hunter'); setAiLabChallengeId(undefined); setShowAiLab(true); }}
+            title="AI 幻觉猎手：用发包诊断 / 路由表 / 配置审查定位幻觉设备"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded border border-brand bg-white px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft"
+          >
+            <Crosshair size={12} /> AI 幻觉猎手
           </button>
           <button
             disabled={examOn}

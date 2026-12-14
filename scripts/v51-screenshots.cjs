@@ -9,8 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 
-// 版本化输出目录：V5.1.2 截图与 V5.1.1 旧截图并存，方便前后对比
-const out = path.resolve('docs/v5.1/screenshots/v512');
+// 版本化输出目录：默认 v512，可传参（如 docs/v5.1/screenshots/v513）与旧截图并存，方便前后对比
+const out = path.resolve(process.argv[2] || 'docs/v5.1/screenshots/v512');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'netlab-shots-'));
 let child;
 let host;

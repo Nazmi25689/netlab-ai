@@ -32,7 +32,7 @@ await writeFile(
       name: 'netlab-ai-teacher',
       private: true,
       type: 'module',
-      version: '5.1.2',
+      version: '5.1.3',
       engines: { node: '>=18' },
       scripts: { start: 'node server.js' },
     },
@@ -43,7 +43,7 @@ await writeFile(
 await writeFile(
   join(out, 'README.txt'),
   [
-    'NetLab AI V5.1.2 · TRAE 全栈部署包',
+    'NetLab AI V5.1.3 · TRAE 全栈部署包',
     '',
     '启动：npm start（无需 npm install，依赖已打包进 app.js）',
     '端口：平台提供的 PORT 环境变量，默认 5181；监听 0.0.0.0',
@@ -134,7 +134,7 @@ end.writeUInt16LE(files.length, 10);
 end.writeUInt32LE(centralBuffer.length, 12);
 end.writeUInt32LE(offset, 16);
 end.writeUInt16LE(0, 20);
-const zipPath = resolve('NetLab-AI-V5.1.2-TRAE.zip');
+const zipPath = resolve('NetLab-AI-V5.1.3-TRAE.zip');
 await writeFile(zipPath, Buffer.concat([...chunks, centralBuffer, end]));
 
 console.log('部署包目录：' + resolve(out));
