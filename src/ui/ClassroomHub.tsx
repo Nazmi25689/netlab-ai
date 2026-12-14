@@ -28,13 +28,21 @@ export default function ClassroomHub({ entry }: { entry: string }) {
   useEffect(() => {
     let cancelled = false;
     async function boot() {
+      // 公开体验无需教师身份；专属作业始终从联机服务读取。
+      if (entry === 'demo') return;
+      if (entry === 'student') {
+        setStore(createDemoStore());
+        return;
+      }
       const online = await detectOnline();
       if (cancelled) return;
+      if (!online && (entry.startsWith('room=') || entry.startsWith('teacher=')))
+        throw new Error('无法连接教学服务，请联网后重新打开专属链接。');
       if (!online) {
         setStore(createDemoStore());
         return;
       }
-      if (entry === 'student' || entry.startsWith('room=')) {
+      if (entry.startsWith('room=')) {
         setStore(createOnlineStore(''));
         return;
       }
@@ -70,11 +78,11 @@ export default function ClassroomHub({ entry }: { entry: string }) {
     );
   }
 
+  if (entry === 'demo') return <DemoTour onExit={() => go('home')} />;
   if (!store) {
     return <div className="mx-auto max-w-xl px-3 py-10 text-center text-xs text-ink-muted">正在准备教学环境…</div>;
   }
 
-  if (entry === 'demo') return <DemoTour onExit={() => go('home')} />;
   if (entry === 'student') return <StudentHub store={store} onHome={() => go('home')} />;
   if (entry.startsWith('room='))
     return <StudentHub store={store} roomKey={entry.slice('room='.length)} onHome={() => go('home')} />;

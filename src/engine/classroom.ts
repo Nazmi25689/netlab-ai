@@ -651,6 +651,7 @@ export type Submission = Work & {
   /** 引擎自动评分（服务端或本地引擎重算，不信任学生端分数） */
   auto: GradeResult;
   review?: Review;
+  previousAttempts?: { time: string; score: number; revision: number }[];
 };
 
 export type Assignment = {
@@ -659,6 +660,7 @@ export type Assignment = {
   roster: string[];
   submissions: Submission[];
   drafts: Record<string, Work>;
+  deadlines?: Record<string, number>;
   createdAt: number;
   closed?: boolean;
   /** 所属班级 id（由仓库层写入，引擎本身不关心） */
@@ -691,6 +693,13 @@ export function publishAssignment(experiment: Experiment, roster: string[], now:
   };
 }
 
+/** 首次进入时为本人计时，已发布的旧作业也可沿用。 */
+export function startAttempt(a: Assignment, name: string, now = Date.now()): Assignment {
+  if (!a.roster.includes(name)) throw new Error('该学生不在班级名单中');
+  if (a.closed || typeof a.deadlines?.[name] === 'number') return a;
+  return { ...a, deadlines: { ...a.deadlines, [name]: now + a.experiment.minutes * 60000 } };
+}
+
 export function initialWork(experiment: Experiment): Work {
   return { topology: initialTopology(experiment), note: '', log: [] };
 }
@@ -707,9 +716,11 @@ export function validateSubmission(
   const initial = initialTopology(experiment);
   const deviceIds = new Set(initial.devices.map((device) => device.id));
   const submittedIds = new Set(submitted.devices.map((device) => device.id));
-  if (deviceIds.size !== submittedIds.size || [...deviceIds].some((id) => !submittedIds.has(id)))
+  if (submitted.devices.length !== initial.devices.length || deviceIds.size !== submittedIds.size || [...deviceIds].some((id) => !submittedIds.has(id)))
     return { ok: false, reason: '不能增删设备，实验只允许修改配置' };
-  if (submitted.links.length !== initial.links.length)
+  if (submitted.devices.some(d => initial.devices.find(t => t.id === d.id)?.type !== d.type))
+    return { ok: false, reason: '不能更换设备类型' };
+  if (new Set(submitted.links.map(l => l.id)).size !== initial.links.length || submitted.links.length !== initial.links.length)
     return { ok: false, reason: '不能增删连线，实验只允许修改配置' };
   const topology = cloneTopology(submitted);
   for (const link of topology.links) {
@@ -730,6 +741,8 @@ export function validateSubmission(
 export function submitWork(a: Assignment, name: string, work: Work, now: number = Date.now()): Assignment {
   if (!a.roster.includes(name)) throw new Error('该学生不在班级名单中');
   if (a.closed) throw new Error('本次作业已结束');
+  const deadline = a.deadlines?.[name];
+  if (typeof deadline === 'number' && now >= deadline) throw new Error('实验时间已到，无法继续提交');
   const checked = validateSubmission(a.experiment, work.topology);
   if (!checked.ok) throw new Error(checked.reason);
   const previous = a.submissions.find((item) => item.name === name);
@@ -744,6 +757,9 @@ export function submitWork(a: Assignment, name: string, work: Work, now: number 
     log,
     time: new Date(now).toLocaleString('zh-CN'),
     revision: (previous?.revision ?? 0) + 1,
+    previousAttempts: previous
+      ? [{ time: previous.time, revision: previous.revision, score: finalScore(previous) }, ...(previous.previousAttempts ?? [])]
+      : [],
     auto: gradeSubmission(a.experiment, checked.topology),
   };
   return {
@@ -873,6 +889,8 @@ export function studentView(a: Assignment, name: string) {
     name,
     experiment: toPublicExperiment(a.experiment),
     closed: a.closed === true,
+    deadline: a.deadlines?.[name],
+    serverTime: Date.now(),
     submits: submission?.revision ?? 0,
     submission: submission
       ? {
@@ -883,6 +901,7 @@ export function studentView(a: Assignment, name: string) {
           revision: submission.revision,
           auto: submission.auto,
           review: submission.review,
+          previousAttempts: submission.previousAttempts,
         }
       : undefined,
   };

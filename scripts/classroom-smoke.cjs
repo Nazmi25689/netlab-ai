@@ -79,6 +79,10 @@ async function noOverflow(page, label) {
     await student.locator('[data-id="r2"]').click();
     await student.getByLabel('启用 OSPF（区域 0）').check();
     await student.getByPlaceholder(/记录你的排查过程/).fill('断链复测发现备用路径失效，启用 R2 OSPF 后恢复。');
+    await student.getByRole('button', { name: '保存进度' }).click();
+    await student.getByText(/进度已保存/).waitFor();
+    await student.reload();
+    assert.match(await student.getByPlaceholder(/记录你的排查过程/).inputValue(), /断链复测/);
     await student.getByRole('button', { name: '提交作业' }).click();
     await student.getByText('已提交，成绩由服务端用同一套引擎重新计算。').waitFor();
     await student.getByText('最近一次成绩').waitFor();
@@ -96,6 +100,12 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '保存复核' }).click();
     await teacher.getByText('复核已保存').waitFor();
 
+    const downloaded = teacher.waitForEvent('download');
+    await teacher.getByRole('button', { name: '导出 CSV' }).click();
+    const csv = fs.readFileSync(await (await downloaded).path(), 'utf8');
+    assert.match(csv, /学生 01.*100.*95.*排错思路清晰/);
+    assert.match(csv, /学生 02/);
+
     // ---------- 学生：看到教师反馈 ----------
     await student.reload();
     await student.getByText(/教师复核 95 分/).waitFor();
@@ -109,6 +119,13 @@ async function noOverflow(page, label) {
     await mobile.goto(studentLink);
     await mobile.getByText('实验要求').waitFor();
     await noOverflow(mobile, '学生实验页（390×844）');
+    await mobile.setViewportSize({ width: 768, height: 1024 });
+    await noOverflow(mobile, '学生实验页（平板）');
+    await mobile.goto(host + '/#student');
+    await mobile.getByRole('button', { name: '开始实验' }).click();
+    await mobile.getByText(/剩余 \d+:/).first().waitFor();
+    await mobile.goto(host + '/#demo');
+    await mobile.getByText(/第 1 \/ 6 步/).waitFor();
     await mobile.close();
 
     // ---------- 离线单文件演示模式 ----------
@@ -124,13 +141,20 @@ async function noOverflow(page, label) {
     await teacher.getByRole('button', { name: '开始实验' }).click();
     await teacher.getByText('实验要求').waitFor();
 
+    await teacher.clock.install();
     await teacher.goto(fileUrl + '#demo');
     await teacher.getByText('90 秒评委自动演示').first().waitFor();
     await teacher.getByText(/第 1 \/ 6 步/).waitFor();
     await teacher.getByRole('button', { name: '下一步' }).click();
     await teacher.getByText(/第 2 \/ 6 步/).waitFor();
     await teacher.getByRole('button', { name: '暂停' }).click();
-    await teacher.getByRole('button', { name: '继续' }).waitFor();
+    await teacher.getByRole('button', { name: '继续' }).click();
+    for (let stage = 3; stage <= 6; stage++) {
+      await teacher.clock.runFor(15000);
+      await teacher.getByText(new RegExp('第 ' + stage + ' / 6 步')).waitFor();
+    }
+    await teacher.clock.runFor(15000);
+    await teacher.getByText(/演示结束。/).waitFor();
     await teacher.getByRole('button', { name: '退出演示' }).click();
     await teacher.getByText('今天想学习什么？').waitFor();
 

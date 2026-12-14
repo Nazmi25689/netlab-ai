@@ -81,6 +81,7 @@ export default function StudentHub({ store, onHome, roomKey }: Props) {
             work,
             session.submission?.revision ?? 0,
           );
+          if (store.kind === 'demo') setData(await store.teacher());
           setSession(next);
           return next;
         }}
@@ -102,17 +103,20 @@ export default function StudentHub({ store, onHome, roomKey }: Props) {
           首页
         </button>
         <strong className="text-sm text-ink">
-          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1</span> · 学生作业
+          NetLab AI <span className="font-mono text-[11px] text-brand">v5.1.1</span> · 学生作业
         </strong>
         <Badge tone={store.kind === 'online' ? 'ok' : 'warn'}>{store.label}</Badge>
       </header>
 
+      {!roomKey && store.kind === 'demo' && (
+        <p className="mb-2 text-xs text-ink-muted">这里可独立试做样例。正式提交班级作业，请打开老师发给你的专属链接。</p>
+      )}
       {error && <p className="mb-2 rounded border border-danger/40 bg-danger-soft px-3 py-1.5 text-xs text-danger-deep">{error}</p>}
       {busy && <p className="mb-2 text-xs text-ink-muted">加载中…</p>}
 
       {roomKey ? (
         <p className="rounded-lg border border-line bg-surface p-6 text-center text-xs text-ink-muted">
-          正在打开老师发给你的作业…
+          {error ? '请核对链接，或联系老师重新获取。' : '正在打开老师发给你的作业…'}
         </p>
       ) : store.kind !== 'demo' ? (
         <div className="rounded-lg border border-line bg-surface p-6 text-xs text-ink-muted">

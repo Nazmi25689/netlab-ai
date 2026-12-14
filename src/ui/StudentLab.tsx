@@ -24,7 +24,8 @@ function loadDraft(session: StudentSession): Draft | null {
   try {
     const raw = sessionStorage.getItem(draftKey(session));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Draft;
+    const parsed = JSON.parse(raw) as Draft & { revision?: number };
+    if ((parsed?.revision ?? 0) !== session.submits) return null;
     return parsed?.topology?.devices ? parsed : null;
   } catch {
     return null;
@@ -51,7 +52,21 @@ export default function StudentLab({ session, onSubmit, onBack, demo }: Props) {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState<{ time: string; score: number; revision: number }[]>([]);
+  const latest = session.submission;
+  const history = latest ? [
+    { time: latest.time, score: latest.review?.score ?? latest.auto.score, revision: latest.revision },
+    ...(latest.previousAttempts ?? []),
+  ] : [];
+  const end = useMemo(() => session.deadline == null ? undefined
+    : performance.now() + session.deadline - (session.serverTime ?? Date.now()), [session.deadline, session.serverTime]);
+  const [clock, setClock] = useState(() => performance.now());
+  const seconds = end == null ? undefined : Math.max(0, Math.ceil((end - clock) / 1000));
+  const expired = seconds === 0;
+  useEffect(() => {
+    if (end == null || expired || session.closed) return;
+    const timer = window.setInterval(() => setClock(performance.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [end, expired, session.closed]);
   const [showReference, setShowReference] = useState(false);
 
   useEffect(() => {
@@ -109,7 +124,7 @@ export default function StudentLab({ session, onSubmit, onBack, demo }: Props) {
 
   function saveDraft() {
     try {
-      sessionStorage.setItem(draftKey(session), JSON.stringify({ topology, note, log }));
+      sessionStorage.setItem(draftKey(session), JSON.stringify({ topology, note, log, revision: session.submits }));
       setMessage('进度已保存到本标签页，刷新后可以继续。');
       setError('');
     } catch {
@@ -123,22 +138,14 @@ export default function StudentLab({ session, onSubmit, onBack, demo }: Props) {
     setError('');
     setMessage('');
     try {
-      const next = await onSubmit({ topology, note, log });
+      await onSubmit({ topology, note, log });
       try {
         // 提交成功后以服务端保存的版本为准，清掉本地草稿避免回显旧配置
         sessionStorage.removeItem(draftKey(session));
       } catch {
         /* 存储不可用时忽略 */
       }
-      setHistory((current) => [
-        {
-          time: next.submission?.time ?? new Date().toLocaleString('zh-CN'),
-          score: next.submission?.auto.score ?? 0,
-          revision: next.submission?.revision ?? 0,
-        },
-        ...current,
-      ]);
-      setMessage('已提交，成绩由服务端用同一套引擎重新计算。');
+      setMessage(demo ? '已提交，成绩由本地模拟引擎计算。' : '已提交，成绩由服务端用同一套引擎重新计算。');
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : '提交失败');
     } finally {
@@ -165,6 +172,11 @@ export default function StudentLab({ session, onSubmit, onBack, demo }: Props) {
         {demo && <Badge tone="warn">演示数据</Badge>}
         <span className="ml-auto flex items-center gap-2 text-xs text-ink-muted">
           已提交 {session.submits} / {experiment.maxSubmits} 次 · 限时 {experiment.minutes} 分钟
+          {!session.closed && seconds != null && (
+            <strong className={seconds <= 60 ? 'text-red-700' : 'text-brand tabular-nums'}>
+              {expired ? '时间已到，已停止提交' : `剩余 ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}
+            </strong>
+          )}
         </span>
       </header>
 
@@ -231,7 +243,7 @@ export default function StudentLab({ session, onSubmit, onBack, demo }: Props) {
               </button>
               <button
                 type="button"
-                disabled={busy || session.closed || remaining <= 0}
+                disabled={busy || expired || session.closed || remaining <= 0}
                 onClick={submit}
                 className="flex items-center gap-1 rounded bg-brand px-3 py-1 text-xs font-medium text-white hover:bg-brand-hover disabled:opacity-50"
               >

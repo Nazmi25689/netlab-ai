@@ -129,6 +129,8 @@ const fixed = () => {
     // 学生只能看到自己的作业，且拿不到教师凭证与参考答案
     const view = (await (await api('read', studentKey)).json()).view;
     assert.equal(view.name, '学生 01');
+    assert.ok(view.deadline > view.serverTime);
+    assert.equal((await (await api('read', studentKey)).json()).view.deadline, view.deadline);
     assert.equal(view.experiment.reference, undefined);
     assert.equal(JSON.stringify(view).includes('ospf-disabled'), false);
     assert.equal(JSON.stringify(view).includes(teacher), false);
@@ -192,6 +194,19 @@ const fixed = () => {
     const restored = await (await api('read', teacher)).json();
     assert.equal(restored.assignments[0].submissions[0].review.score, 95);
     assert.equal(restored.classes.length, 1);
+    const resumed = (await (await api('read', studentKey)).json()).view;
+    assert.equal(resumed.deadline, view.deadline);
+    assert.equal(resumed.submission.previousAttempts[0].score, 30);
+    // 仅修改本轮临时目录中的第二名学生截止时间，验证服务端拒收超时作业
+    await stop();
+    const file = path.join(dir, 'store.json');
+    const fixture = JSON.parse(fs.readFileSync(file, 'utf8'));
+    fixture.assignments.find(a => a.id === assignmentId).deadlines['学生 02'] = Date.now() - 1000;
+    fs.writeFileSync(file, JSON.stringify(fixture));
+    await start();
+    const late = await api('submit', otherKey, { topology: fixed(), revision: 0, deadline: Date.now() + 60000 });
+    assert.equal(late.status, 400);
+    assert.match(await late.text(), /实验时间已到/);
 
     // 换数据目录 = 重新部署：数据不存在
     await stop();

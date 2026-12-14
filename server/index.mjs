@@ -19,6 +19,7 @@ import {
   publishAssignment,
   regradeAssignment,
   reviewSubmission,
+  startAttempt,
   studentView,
   submitWork,
   validateRoster,
@@ -200,7 +201,9 @@ function api(action, data, key) {
     case 'read': {
       if (workspace) return teacherData(workspace);
       if (!student) fail(403, '链接无效或已过期');
-      return studentData(student.assignment, student.name);
+      const started = startAttempt(student.assignment, student.name);
+      if (started !== student.assignment) replaceAssignment(started);
+      return studentData(started, student.name);
     }
 
     case 'class': {
@@ -298,7 +301,7 @@ function api(action, data, key) {
       if ((previous?.revision ?? 0) !== data.revision) fail(409, '作业已有更新，请刷新后重试');
       let next;
       try {
-        next = submitWork(student.assignment, student.name, {
+        next = submitWork(startAttempt(student.assignment, student.name), student.name, {
           topology: data.topology,
           note: typeof data.note === 'string' ? data.note : '',
           log: Array.isArray(data.log) ? data.log.map(String) : [],
@@ -473,7 +476,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (path === '/api/health' && req.method === 'GET') {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: true, storage: driver.name, version: '5.1.0' }));
+      res.end(JSON.stringify({ ok: true, storage: driver.name, version: '5.1.1' }));
       return;
     }
     if (path.startsWith('/api/')) {

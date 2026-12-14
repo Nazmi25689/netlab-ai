@@ -12,6 +12,7 @@ import {
   publishAssignment,
   regradeAssignment,
   reviewSubmission,
+  startAttempt,
   studentView,
   submitWork,
   type Assignment,
@@ -45,6 +46,8 @@ export type StudentSession = {
   assignmentId: string;
   experiment: PublicExperiment;
   closed: boolean;
+  deadline?: number;
+  serverTime?: number;
   submits: number;
   submission?: Omit<Submission, 'name'>;
 };
@@ -228,12 +231,14 @@ export function createDemoStore(): ClassroomStore {
       const assignment = findAssignment(handle.assignmentId ?? '');
       const name = handle.name ?? '';
       if (!assignment.roster.includes(name)) throw new Error('该学生不在班级名单中');
-      return toSession(assignment, name);
+      const started = startAttempt(assignment, name);
+      if (started !== assignment) replaceAssignment(started);
+      return toSession(started, name);
     },
     submit: async (handle, work) => {
       const assignment = findAssignment(handle.assignmentId ?? '');
       const name = handle.name ?? '';
-      const next = submitWork(assignment, name, work);
+      const next = submitWork(startAttempt(assignment, name), name, work);
       replaceAssignment(next);
       return toSession(next, name);
     },
@@ -247,6 +252,8 @@ function toSession(assignment: Assignment, name: string): StudentSession {
     assignmentId: assignment.id,
     experiment: view.experiment,
     closed: view.closed,
+    deadline: view.deadline,
+    serverTime: view.serverTime,
     submits: view.submits,
     submission: view.submission,
   };

@@ -12,6 +12,7 @@ import {
   initialWork,
   listFaultOptions,
   precheck,
+  startAttempt,
   publishAssignment,
   regradeAssignment,
   reviewSubmission,
@@ -259,6 +260,35 @@ describe('故障枚举与描述', () => {
 
 describe('作业流转', () => {
   const experiment = buildTemplate('ospf');
+
+  it('首次进入为每名学生独立计时，刷新及重交不延长，截止时拒收', () => {
+    const a = startAttempt(publishAssignment(experiment, roster), roster[0], 1000);
+    const end = 1000 + experiment.minutes * 60000;
+    expect(startAttempt(a, roster[0], 2000)).toBe(a);
+    expect(studentView(a, roster[0]).deadline).toBe(end);
+    expect(studentView(a, roster[1]).deadline).toBeUndefined();
+    const next = submitWork(a, roster[0], initialWork(experiment), end - 1);
+    expect(() => submitWork(next, roster[0], initialWork(experiment), end)).toThrow('时间已到');
+    expect(startAttempt(next, roster[1], end).deadlines?.[roster[1]]).toBeGreaterThan(end);
+  });
+
+  it('重交保留上次复核分，其他学生不可见', () => {
+    let a = submitWork(publishAssignment(experiment, roster), roster[0], initialWork(experiment));
+    a = reviewSubmission(a, roster[0], 45, '复核');
+    a = submitWork(a, roster[0], initialWork(experiment));
+    expect(studentView(a, roster[0]).submission?.previousAttempts).toMatchObject([{ score: 45, revision: 1 }]);
+    expect(studentView(a, roster[1]).submission).toBeUndefined();
+  });
+
+  it('固定实验不允许重复连线或替换设备类型', () => {
+    const a = publishAssignment(experiment, roster);
+    const work = initialWork(experiment);
+    work.topology.links[0] = work.topology.links[1];
+    expect(() => submitWork(a, roster[0], work)).toThrow();
+    const other = initialWork(experiment);
+    other.topology.devices.find(d => d.type === 'router')!.type = 'switch';
+    expect(() => submitWork(a, roster[0], other)).toThrow();
+  });
 
   it('名单校验：空、重复、超长都拒绝', () => {
     expect(validateRoster([])).toBeTruthy();

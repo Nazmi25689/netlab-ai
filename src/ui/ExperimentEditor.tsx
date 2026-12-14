@@ -175,7 +175,7 @@ export default function ExperimentEditor({ classes, onPublish, onCancel, busy }:
               />
             </label>
             <label className="flex items-center gap-1">
-              时长（分钟）
+              时长（分钟，每人首次打开后计时）
               <input
                 type="number"
                 min={5}
