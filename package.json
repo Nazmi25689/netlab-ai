@@ -1,22 +1,27 @@
 {
   "name": "netlab-ai",
   "private": true,
-  "version": "5.0.0",
+  "version": "5.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build:server": "vite build --ssr server/index.mjs --outDir dist-ssr/live",
+    "build": "tsc --noEmit && vite build && npm run build:server",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
     "preview:offline": "npm run offline",
-    "test:preview": "node scripts/home-smoke.cjs && node scripts/campus-smoke.cjs",
+    "test:preview": "node scripts/home-smoke.cjs && node scripts/campus-smoke.cjs && node scripts/classroom-smoke.cjs",
+    "test:online": "node scripts/online-smoke.cjs",
+    "pack:trae": "npm run build && node scripts/pack-trae.mjs",
+    "start": "node dist-ssr/live/index.js",
     "offline": "npm run build && node scripts/offline.mjs",
     "test:campus": "node scripts/campus-smoke.cjs"
   },
   "dependencies": {
     "@xyflow/react": "^12.8.2",
     "lucide-react": "^0.468.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

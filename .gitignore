@@ -1,6 +1,9 @@
 node_modules
 dist
 dist-ssr
+.netlab-data/
+backups/
+NetLab-AI-*.zip
 *.local
 .DS_Store
 .vscode/*

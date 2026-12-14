@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, CircleHelp, GraduationCap, Monitor, Router, Settings, Sparkles } from 'lucide-react';
 import { SCENARIO_PRESETS, type ScenarioPreset } from '../scenarios/presets';
 import { VendorPractice } from './VendorPractice';
+import ClassroomHub from './ClassroomHub';
 import './home.css';
 
 const cards = [
@@ -40,6 +41,9 @@ function Row({ title, text, open }: { title: string; text: string; open: () => v
 }
 
 export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpeed }: Props) {
+  // V5.1 智慧教学版入口：教师端、学生端、联机链接与 90 秒演示
+  if (page.startsWith('room=') || page.startsWith('teacher=') || ['teacher', 'student', 'demo'].includes(page))
+    return <ClassroomHub key={page} entry={page} />;
   const practice = page === 'huawei' || page === 'cisco';
   const home = !Object.hasOwn(pages, page);
   return <div className="hub">
@@ -48,7 +52,7 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
         <svg width="38" height="38" viewBox="0 0 40 40" fill="#1474fa" aria-hidden="true">
           <path d="M20 7 7 31 33 31Z" fill="none" stroke="#489aff" strokeWidth="4"/>
           <circle cx="20" cy="7" r="6"/><circle cx="7" cy="31" r="6"/><circle cx="33" cy="31" r="6"/>
-        </svg>NetLab AI <small className="text-xs tracking-normal text-blue-600">v5.0</small>
+        </svg>NetLab AI <small className="text-xs tracking-normal text-blue-600">v5.1</small>
       </button>
       <button aria-label="使用帮助" title="使用帮助" onClick={() => go('help')}><CircleHelp/></button>
       <button aria-label="设置" title="设置" onClick={() => go('settings')}><Settings/></button>
@@ -57,6 +61,11 @@ export function LearningHome({ page, resume, onStart, onSelect, speed, changeSpe
     {home ? <main className="hub-main">
       <Router className="hub-router" aria-hidden="true"/><Monitor className="hub-monitor" aria-hidden="true"/>
       <h1>今天想学习什么？<Sparkles aria-hidden="true"/></h1>
+      <nav className="hub-quick" aria-label="智慧教学入口">
+        <button onClick={() => go('teacher')}><strong>教师体验</strong><small>出题 · 发布 · 批改</small></button>
+        <button onClick={() => go('student')}><strong>学生体验</strong><small>作答 · 提交 · 成绩</small></button>
+        <button onClick={() => go('demo')}><strong>90 秒自动演示</strong><small>从出题到学情分析</small></button>
+      </nav>
       <nav className="hub-grid" aria-label="学习入口">
         {cards.map(([id, title, subtitle]) => <button key={id} onClick={() =>
           id === 'ai' || id === 'profile' || id === 'free' ? onStart(id) : go(id)}>

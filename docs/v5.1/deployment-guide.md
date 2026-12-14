@@ -1,0 +1,99 @@
+# NetLab AI V5.1 部署与运行指南
+
+## 1. 本地运行
+
+```bash
+npm install
+npm run build        # 类型检查 + 前端构建 + 服务端 SSR 构建
+npm start            # 启动完整前后端服务
+# 打开 http://127.0.0.1:5181/#teacher
+```
+
+| 入口 | 地址 | 说明 |
+| --- | --- | --- |
+| 首页 | `/#home` | 六大入口 + 教师体验 / 学生体验 / 90 秒自动演示 |
+| 教师工作台 | `/#teacher` | 首次打开自动创建教师工作区（体验链接授权） |
+| 教师管理链接 | `/#teacher=<24 位密钥>` | 换浏览器也能管理同一工作区，请勿公开 |
+| 学生专属链接 | `/#room=<24 位密钥>` | 每人独立，只能看到自己的作业与成绩 |
+| 90 秒演示 | `/#demo` | 独立内存数据，不写入任何仓库 |
+
+纯前端预览（无后端）时，教学功能自动进入**演示模式**：数据只保存在当前标签页，界面明确标注「演示数据」。
+
+```bash
+npm run dev          # Vite 开发服务器，教学功能为演示模式
+npm run offline      # 生成单文件离线版 dist/NetLab-AI-v5.html
+```
+
+## 2. 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `5181` | 监听端口；平台注入时直接使用 |
+| `HOST` | `127.0.0.1` | 部署包 `server.js` 默认改为 `0.0.0.0` |
+| `NETLAB_DATA_DIR` | `.netlab-data` | JSON 数据目录（权限 0700，不会被静态托管） |
+| `NETLAB_MEMORY` | 未设置 | 设为 `1` 时只使用内存存储 |
+| `NETLAB_DEMO_TTL` | `86400000` | 体验班级有效期（毫秒），默认 24 小时 |
+| `NETLAB_ADMIN_TOKEN` | 未设置 | 设置后才可以创建不过期的「正式班级」 |
+| `NETLAB_STORE_MODULE` | 未设置 | 外部数据库适配器模块路径 |
+
+## 3. TRAE「我的站点」全栈部署包
+
+```bash
+npm run pack:trae    # = npm run build + node scripts/pack-trae.mjs
+```
+
+产物：
+
+- `dist-ssr/trae/`：`package.json`、`server.js`、`app.js`、`dist/index.html`、`dist/assets/*`、`README.txt`
+- `NetLab-AI-V5.1-TRAE.zip`：同一份内容的压缩包
+
+部署包特点：
+
+- **不需要 `npm install`**：`app.js` 已包含服务端与评分引擎，只依赖 Node 内置模块（Node ≥ 18）。
+- `npm start` → `node server.js`，监听 `0.0.0.0`，端口取平台提供的 `PORT`。
+- 前端与后端同源部署，静态资源由服务端直接托管。
+- 不包含 `node_modules`、`.netlab-data`、环境配置文件、API Key 或任何真实学生数据。
+
+## 4. 数据持久性（务必区分两种情况）
+
+| 场景 | 结果 | 依据 |
+| --- | --- | --- |
+| **A. 服务进程重启**（数据目录不变） | 数据保留 | 本地实测：`online-smoke` 重启后仍能读到班级、提交与复核 |
+| **B. 站点重新部署**（容器文件系统被替换） | 数据**不会**保留 | 本地等价验证：换一个新的 `NETLAB_DATA_DIR` 后旧密钥返回 403 |
+
+因此：**本地重启测试通过 ≠ TRAE 云端具备永久存储能力。**
+如果平台在重新部署时保留同一个持久化目录（例如挂载卷），则数据可保留；这一点需要在真实平台上验证后再下结论。
+
+### 外部数据库接入方案
+
+服务端已经把存储抽象成两个方法：
+
+```js
+// 任何实现这两个导出的模块都可以通过 NETLAB_STORE_MODULE 接入
+export async function load() { /* 返回 { version, workspaces, classes, assignments } */ }
+export async function save(store) { /* 整库写入，可异步 */ }
+```
+
+- 写入串行化，HTTP 响应前会等待队列清空。
+- 启动时 `load()` 一次，之后所有请求基于内存副本，写入通过 `save()` 落库。
+- 接入示例（伪代码）：把 `workspaces / classes / assignments` 三张表分别存到 Postgres，
+  `save()` 在一个事务里 upsert，`load()` 读出后组装成同样的结构即可。
+- 未接入外部数据库前，**请把联机模式定位为「体验 / 评审用」**，不要存放真实学生成绩。
+
+## 5. 安全与合规
+
+- 授权方式是「体验链接即权限」，**不是正式账号体系**；密钥泄漏等于权限泄漏。
+- 正式班级必须配置 `NETLAB_ADMIN_TOKEN` 才能创建，且不过期；演示数据与正式数据按工作区隔离。
+- 服务端只托管 `/`、`/index.html` 与 `/assets/*.{css,js}`，数据目录、源码与 `package.json` 均不可访问。
+- 请勿把 `.netlab-data/`、密钥、真实学生名单提交到 GitHub（`.gitignore` 已屏蔽）。
+- 学生端接口不返回教师密钥、其他学生提交与故障清单；参考答案仅在教师开启时下發。
+
+## 6. 常用命令
+
+```bash
+npm test             # 324 项单元测试
+npm run test:preview # 首页 / 校园网 / 教学端三组界面冒烟（需先 npm run offline）
+npm run test:online  # 服务端冒烟（评分、隔离、重启、换目录、过期）
+npm run pack:trae    # 生成部署包
+node scripts/v51-screenshots.cjs   # 重新采集 docs/v5.1/screenshots 真实截图
+```

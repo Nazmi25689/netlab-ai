@@ -37,6 +37,14 @@
 .hub-grid button:nth-child(3) i,.hub-grid button:nth-child(4) i { --y:64.6%; }
 .hub-grid button:nth-child(5) i,.hub-grid button:nth-child(6) i { --y:92.5%; }
 .hub-resume { gap:24px; justify-content:center; flex-wrap:wrap; color:var(--blue); margin-top:2.5vh; font-size:15px; }
+/* V5.1 智慧教学版三个快捷入口 */
+.hub-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(10px,1.6vw,18px); margin:0 auto clamp(18px,3vh,30px); width:min(100%,860px); }
+.hub-quick button { background:#175cd6; color:#fff; border:1px solid #175cd6; border-radius:14px; padding:12px 16px; text-align:left; box-shadow:0 7px 16px #3166b012; }
+.hub-quick button:nth-child(2) { background:#fff; color:var(--navy); border-color:var(--line); }
+.hub-quick button:nth-child(3) { background:#eaf3ff; color:#0e50ab; border-color:#a7c9f8; }
+.hub-quick strong { display:block; font-size:clamp(15px,1.5vw,19px); font-weight:700; }
+.hub-quick small { display:block; margin-top:2px; font-size:clamp(11px,1vw,13px); opacity:.85; }
+.hub-quick button:hover { border-color:#71a8ff; box-shadow:0 6px 18px #2764c427; }
 .hub-detail { width:min(92%,1024px); margin:auto; padding:4vh 2px 48px; }
 .hub-detail h1 { font-size:clamp(26px,3vw,40px); font-weight:700; margin:22px 0 12px; }
 .hub-detail p { line-height:1.85; color:#354f72; margin:14px 0; }
@@ -57,6 +65,7 @@
 .hub-actions button:first-child { background:var(--blue); color:white; }
 @media(max-width:740px) {
   .hub-grid,.vendor-practice { grid-template-columns:minmax(0,1fr); }
+  .hub-quick { grid-template-columns:minmax(0,1fr); }
   .hub-main { padding-top:26px; }
   .hub-main h1 { font-size:clamp(26px,7vw,34px); margin-bottom:22px; }
   .hub-grid { gap:12px; }

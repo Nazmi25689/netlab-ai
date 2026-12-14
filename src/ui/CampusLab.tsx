@@ -133,7 +133,7 @@ export function CampusLab({ close, backText = '返回画布' }: { close: () => v
       <header>
         <div>
           <Network size={23} />
-          NetLab AI <small>v5.0</small>
+          NetLab AI <small>v5.1</small>
           <button onClick={close}>
             <ArrowLeft size={15} />
             {backText}
