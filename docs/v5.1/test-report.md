@@ -93,3 +93,37 @@ npm test 实测 16 文件 327 项通过。npm run offline 包含 tsc --noEmit、
 npm run test:online 通过。临时目录回拨第二名学生截止时间，重启后即使请求带未来时间也拒收。第一名学生保留截止时间和历史分。同目录恢复、换目录隔离、内存及权限用例通过。
 npm run test:preview 三组通过。Edge 独立师生会话实测保存、刷新、提交、复核与 CSV 下载内容。390×844、768×1024 检查横向溢出。离线演示手动切至第二步，暂停再继续，用 Playwright 虚拟时钟推进至第六步及结束。见 [学生试做截图](screenshots/student-timer.png)。
 node scripts/pack-trae.mjs 生成 7 文件压缩包。解压版 npm start 监听 127.0.0.1:5181，健康接口正常，首页 200。最后更新前端后核对后端哈希一致，重新解压并在 Edge 打开样例，显示剩余 30:00。
+
+## 7. 2026-12-15 · V5.1.1 发布测试与云端线上验收（TRAE 实测）
+
+### 7.1 本地全量测试（版本 5.1.1，全部通过）
+
+| 命令 | 结果 |
+| --- | --- |
+| `npm test` | 16 文件 / **327 项通过** |
+| `npx tsc --noEmit` | 通过 |
+| `npm run build`（含 build:server） | 通过 |
+| `npm run offline` | 通过，`dist/NetLab-AI-v5.html`（3.0 MB） |
+| `npm run test:preview` | home / campus / classroom 三组通过（含新增 CSV 下载、计时、平板布局、虚拟时钟六阶段演示断言） |
+| `npm run test:online` | 通过（含回拨截止时间拒收、伪造 deadline 字段无效） |
+| `npm run pack:trae` | 通过；`NetLab-AI-V5.1.1-TRAE.zip` 解压独立启动：health 返回 `version:"5.1.1"`、首页 200 |
+
+### 7.2 云端线上验收（独立站点 37pqj591dkm4itjejqx，真实浏览器 + 真实线上 API，19 项全过）
+
+- `/api/health` → `{"ok":true,"storage":"file","version":"5.1.1"}`；首页标题 V5.1.1
+- 教师线上建班、发布 OSPF（预检通过）、学生专属链接进入
+- 服务端生成截止时间且重读不重置；学生视图无参考答案/故障清单
+- **伪造 `score:100` 被忽略**，服务端按初始故障拓扑重算 30 分
+- 学生保存草稿后刷新：草稿恢复，倒计时 29:54 → 29:51（仅流逝 3 秒，未重置）
+- 修复 R2 OSPF 后提交 100/100；教师复核 95；CSV 含自动分 100 / 最终分 95 / 评语
+- 学生刷新看到「教师复核 95 分」；再次提交后历史成绩为 第1次 30 / 第2次 95 / 第3次 100
+- `/#student` 无需教师直接开始样例实验；`/#demo` 六阶段走完且**零 /api 调用**（未创建教师工作区）
+- 原 V5.1 站点 health 5.1.0 可用；两个 V5.0 静态站均 200
+
+线上截图：`screenshots/online-teacher.png`、`online-student-countdown.png`、`online-student-review.png`、`online-student-sample.png`、`online-demo.png`。
+
+### 7.3 未验证项（如实说明）
+
+- 云端重部署后数据持久性仍未实测（数据在实例 TMPDIR，重部署预期不保留）。
+- 二维码未真机扫码；真机双设备试讲未做。
+- 旧 V5.1 站点（5.1.0）与新 V5.1.1 站点并存，旧站点保留至用户决定处置。
