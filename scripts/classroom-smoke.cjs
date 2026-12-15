@@ -205,6 +205,52 @@ async function noOverflow(page, label) {
     await demo.getByRole('button', { name: '下一步' }).click();
     await demo.getByText(/第 3 \/ 8 步/).waitFor();
     await demo.getByText(/引擎预检/).first().waitFor();
+
+    // ---------- 1280×720 与 1366×768：八步关键元素必须落在首屏（评委不滚动），拓扑完整 ----------
+    const assertKeyInViewport = async (pattern, label) => {
+      const locator = demo.getByText(pattern).first();
+      await locator.waitFor();
+      const box = await locator.boundingBox();
+      const viewportSize = demo.viewportSize();
+      assert.ok(box, `${label} 关键元素未找到：${pattern}`);
+      assert.ok(
+        box.y >= -1 && box.y + box.height <= viewportSize.height + 1,
+        `${label} 关键元素超出首屏：底部 ${Math.round(box.y + box.height)} > 视口高 ${viewportSize.height}（评委不会滚动）`,
+      );
+    };
+    const stepKeys = [
+      { step: 1, keys: [[/教学痛点/, '第1步·痛点']] },
+      { step: 2, keys: [[/未调用(任何)?模型/, '第2步·未调用模型'], [/中文教学目标/, '第2步·教学目标']] },
+      { step: 3, keys: [[/引擎预检/, '第3步·预检'], [/独立作答链接/, '第3步·发布']] },
+      { step: 4, keys: [[/备用路径失效/, '第4步·排错'], [/断开 R1↔R3 后/, '第4步·断链结果']] },
+      { step: 5, keys: [[/重新发包验收/, '第5步·绕行'], [/断开 R1↔R3 后/, '第5步·绕行结果']] },
+      { step: 6, keys: [[/提交前/, '第6步·30→100→95'], [/扣 5 分/, '第6步·扣分原因'], [/以复核分为准/, '第6步·口径']] },
+      { step: 7, keys: [[/知识点掌握/, '第7步·知识点'], [/教学建议/, '第7步·建议'], [/只代表已交样本/, '第7步·样本口径']] },
+      { step: 8, keys: [] },
+    ];
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }]) {
+      await demo.setViewportSize(viewport);
+      await demo.reload();
+      await demo.getByText(/第 1 \/ 8 步/).waitFor();
+      await demo.getByRole('button', { name: '暂停' }).click();
+      for (let step = 1; step <= 8; step++) {
+        await demo.getByText(new RegExp('第 ' + step + ' / 8 步')).waitFor();
+        const entry = stepKeys.find((item) => item.step === step);
+        for (const [pattern, label] of entry.keys) await assertKeyInViewport(pattern, `${viewport.width}×${viewport.height} ${label}`);
+        if (step === 8) {
+          const action = demo.getByRole('button', { name: '进入教师工作台' });
+          const box = await action.boundingBox();
+          const viewportSize = demo.viewportSize();
+          assert.ok(box, '第8步·行动入口未找到');
+          assert.ok(
+            box.y + box.height <= viewportSize.height + 1,
+            `第8步·行动入口超出首屏：底部 ${Math.round(box.y + box.height)} > 视口高 ${viewportSize.height}`,
+          );
+        }
+        await assertNodesInsideCanvas(`演示画布 ${viewport.width}×${viewport.height} 第${step}步`);
+        if (step < 8) await demo.getByRole('button', { name: '下一步' }).click();
+      }
+    }
     await demo.close();
 
     // ---------- 离线单文件演示模式 ----------
@@ -237,7 +283,7 @@ async function noOverflow(page, label) {
     }
     await teacher.clock.runFor(5000);
     await teacher.getByText(/演示结束。/).first().waitFor();
-    await teacher.getByRole('button', { name: '退出演示' }).click();
+    await teacher.getByRole('button', { name: '退出演示', exact: true }).click();
     await teacher.getByText('今天想学习什么？').waitFor();
 
     // 首页三个主入口（V5.2.1）
