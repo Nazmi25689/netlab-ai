@@ -170,3 +170,18 @@ node scripts/v51-screenshots.cjs   # 重新采集 docs/v5.1/screenshots 真实�
   - V5.0 静态站 ×2：37p0zzmzr5o3967ueen / 37p0zzic64vscslovwt
 - V5.1.2 为电脑端定位：移除扫码二维码与移动端专项布局；小屏仅提示建议电脑浏览器访问。
 - 数据边界与第 4 节一致：体验数据 24 小时有效，重部署不保证保留；不接入外部数据库（按定位刻意保留现状）。
+
+### 7.7 V5.2.1 独立站点部署（2026-12-15，正式发布）
+
+| 项 | 值 |
+| --- | --- |
+| 站点名称 | NetLab AI V5.2.1 智慧网络教学参赛版 |
+| 站点 ID / 地址 | `37puy96nbf6zzsdc108` / https://37puy96nbf6zzsdc108.traesite.cn |
+| 可见范围 | 所有人可见（public） |
+| 部署 ID | `dep_6b20e5bef05b768283c47d1d`（成功，release online，37 秒） |
+| 代码基线 | `dfd00c0`（tag `v5.2.1`，main 已快进同步） |
+
+- 适配器与 7.2 节一致：`build.sh` → `output_dir=app`；`run.sh` 中 `export PORT=${PORT:-8000}` 与 `NETLAB_DATA_DIR=${TMPDIR:-/tmp}/netlab-data`；执行配置 `runtime.environment.PORT=8000`、`runtime.port=8000`、Node.js 20、零外部依赖。
+- 线上验收：`/api/health` 200 `{"ok":true,"storage":"file","version":"5.2.1"}`；首页标题与三主入口正常；90 秒演示 1~8 步关键内容（含第 6 步 30→100→95、第 7 步学情建议、第 8 步行动入口）与暂停/继续正常；教师端免 Key 预置出题→应用→发布、学生专属链接作答（引擎评分 100）→教师复核 95 全链路通过；全程使用模拟名单，未写入真实人员信息。
+- 线上截图：`docs/v5.1/screenshots/v521-online/`（不含管理与专属链接面板）。
+- 旧站未动：V5.1.2 / V5.1.1 / V5.1 / V5.0 静态站 ×2 全部保留，未覆盖、未删除、未购买付费资源。
